@@ -1,28 +1,69 @@
+param(
+    [ValidateSet('x64', 'arm64')]
+    [string]$Architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+)
+
 $ErrorActionPreference = 'Stop'
-Set-Location $PSScriptRoot
+Set-Location -LiteralPath $PSScriptRoot
 if (!(Get-Command cargo -ErrorAction SilentlyContinue)) {
     $env:Path = "$HOME\.cargo\bin;$env:Path"
 }
+$arch = $Architecture.ToLowerInvariant()
+$native = $arch -eq [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+$target, $machine = switch ($arch) {
+    'x64'   { 'x86_64-pc-windows-msvc', 0x8664 }
+    'arm64' { 'aarch64-pc-windows-msvc', 0xaa64 }
+    default { throw "Unsupported Windows architecture: $arch" }
+}
 $crt = Get-ChildItem '.\target\crt\Contents\VC\Tools\MSVC\*' -Directory -ErrorAction SilentlyContinue |
+    Where-Object { Test-Path -LiteralPath "$_\lib\$arch" } |
     Sort-Object Name -Descending | Select-Object -First 1
 if ($crt) {
-    $env:LIB = "$crt\lib\x64;$crt\lib\onecore\x64;$env:LIB"
+    $env:LIB = "$crt\lib\$arch;$crt\lib\onecore\$arch;$env:LIB"
     $env:INCLUDE = "$crt\include;$env:INCLUDE"
 }
-cargo fmt --check
+$metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+if ($LASTEXITCODE) { throw 'Cannot read Cargo metadata' }
+Write-Host "Building Pulse for $target"
+cargo fmt --all --check
 if ($LASTEXITCODE) { throw 'Formatting failed' }
-cargo test --locked --release
-if ($LASTEXITCODE) { throw 'Tests failed' }
-cargo clippy --locked --release --all-targets -- -D warnings
-if ($LASTEXITCODE) { throw 'Lint failed' }
-cargo rustc --locked --release -- -C target-feature=+crt-static -C link-arg=/NODEFAULTLIB:MSVCRT
-if ($LASTEXITCODE) { throw 'Release build failed' }
+$previousFlags = $env:RUSTFLAGS
+try {
+    # Compile native dependencies with the same CRT as the executable.
+    $env:RUSTFLAGS = "$previousFlags -C target-feature=+crt-static".Trim()
+    $testArgs = @()
+    if (!$native) {
+        Write-Host "Cross-compiling tests without executing them. Run them on Windows $arch."
+        $testArgs = @('--no-run')
+    }
+    cargo test --release --locked --target $target -q @testArgs
+    if ($LASTEXITCODE) { throw 'Tests failed' }
+    cargo clippy --release --locked --target $target --all-targets -q -- -D warnings
+    if ($LASTEXITCODE) { throw 'Lint failed' }
+    cargo build --release --locked --target $target -q
+    if ($LASTEXITCODE) { throw 'Link failed' }
+} finally {
+    $env:RUSTFLAGS = $previousFlags
+}
 $dist = (New-Item -ItemType Directory -Force dist).FullName
-$binary = Join-Path $PSScriptRoot 'target\release\pulse.exe'
-$exe = Join-Path $dist 'Pulse.exe'
-$archive = Join-Path $dist 'Pulse-windows-x64.zip'
+$binary = "$($metadata.target_directory)\$target\release\pulse.exe"
+# The PE signature and COFF machine field follow the offset at DOS header byte 0x3c.
+$reader = [System.IO.BinaryReader]::new([System.IO.File]::OpenRead($binary))
+try {
+    $reader.BaseStream.Position = 0x3c
+    $reader.BaseStream.Position = $reader.ReadUInt32()
+    if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne $machine) {
+        throw "Expected a native Windows $arch executable: $binary"
+    }
+} finally { $reader.Dispose() }
+$exe = if ($native) { Join-Path $dist 'Pulse.exe' } else { Join-Path $dist "Pulse-$arch.exe" }
+$archive = Join-Path $dist "Pulse-windows-$arch.zip"
 $pending = Join-Path $dist ([System.IO.Path]::GetRandomFileName())
-$entries = @{'Pulse.exe' = $binary; 'README.md' = "$PSScriptRoot\README.md"}
+$entries = @{
+    'Pulse.exe' = $binary
+    'README.md' = "$PSScriptRoot\README.md"
+    'docs/images/banner.svg' = "$PSScriptRoot\docs\images\banner.svg"
+}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 try {
     $zip = [System.IO.Compression.ZipFile]::Open($pending, 'Create')

@@ -1,10 +1,31 @@
-# Pulse
+<p align="center"><img src="docs/images/banner.svg" width="100%" alt="Pulse overview illustrated with example CPU, memory and GPU trends"></p>
+<h1 align="center">Pulse</h1>
+<p align="center">See what is using your Windows PC now, then rewind to the moment it slowed down.</p>
+<p align="center"><a href="https://github.com/rusty-win-tools/Pulse/actions/workflows/windows.yml?query=branch%3Amain">Windows downloads</a> &middot; <a href="#shortcuts">Shortcuts</a> &middot; <a href="#what-the-numbers-mean">Reading the numbers</a> &middot; <a href="#build-from-source">Build</a></p>
 
-Local performance monitor for 64-bit Windows 11. Extract `Pulse-windows-x64.zip`
-and open `Pulse.exe`. No installer, elevated permissions or account required.
-The interface uses GPUI and requires a working DirectX graphics driver.
+Pulse is a native Rust and GPUI performance monitor for Windows 11. Keep the
+small floating monitor over a game or an editor, or open the dashboard to
+compare processes, hardware, power and the last 24 hours of activity.
 
-## Using Pulse
+## Get Pulse
+
+Open the [latest successful Windows build](https://github.com/rusty-win-tools/Pulse/actions/workflows/windows.yml?query=branch%3Amain)
+and scroll to **Artifacts**. Sign in with repository access to download.
+
+| Your PC | Download |
+| --- | --- |
+| Intel or AMD, 64-bit | `Pulse-windows-x64.zip` |
+| Windows on Arm, including Snapdragon | `Pulse-windows-arm64.zip` |
+
+Extract the ZIP and open `Pulse.exe`. No installer, administrator account or
+background service is needed. Pulse requires a working DirectX graphics driver.
+
+## Find a slowdown
+
+Start in **Overview** and click the resource that spiked. If the spike has
+already passed, choose its timestamp in **History**. Check **App history**
+before blaming a single busy sample: it shows which apps accumulated CPU
+time or I/O over the day.
 
 - **Overview** shows about two minutes of live readings, top CPU users,
   a logical-processor heat strip, and suggestions based on the current sample.
@@ -20,8 +41,6 @@ The interface uses GPUI and requires a working DirectX graphics driver.
   its folder, or request **End task** when available. Ending a task is
   immediate after confirmation and can discard unsaved changes. Descriptions
   are name-based hints, not verification of identity or publisher.
-  Use the arrow keys to navigate and expand groups, Enter to open a row,
-  Shift+F10 or the Menu key for its menu, and Escape to dismiss the menu.
 - **Details** offers sortable process columns for CPU, memory, I/O and GPU.
   **App history** compares CPU time, I/O totals and peak usage by executable.
   **Users** and **Services** link sessions and services to their processes.
@@ -30,6 +49,11 @@ The interface uses GPUI and requires a working DirectX graphics driver.
   Only the leading process per resource is recorded, not every process.
 - **Startup** lists Run keys and Startup folders. Windows event 101 provides
   recent slow-start durations when available. Windows Settings manages startup.
+- **Float monitor** opens a separate always-on-top monitor. Minimize the
+  dashboard to keep it available. Close all Pulse windows to exit.
+
+## What the numbers mean
+
 - **CPU cores** switches between physical cores and logical processors when
   Windows supplies a complete mapping. Each tile shows current, average and
   peak use over 60 readings. Physical utilization averages sibling threads.
@@ -54,8 +78,6 @@ The interface uses GPUI and requires a working DirectX graphics driver.
   details retain individual readings. Battery discharge appears when available.
   ACPI thermal zones are not necessarily CPU temperature sensors. Process
   and relative GPU percentages are not power measurements.
-- **Float** opens a separate always-on-top monitor. Minimize the dashboard
-  to keep it available. Close all Pulse windows to exit.
 
 Disk activity is derived from physical disk idle time. Process I/O includes
 non-disk traffic. Network totals include virtual adapters and can count traffic
@@ -64,7 +86,18 @@ Missing counters show N/A. No synthetic hardware readings are generated.
 Hardware inventory and startup events are read locally via Windows PowerShell.
 If these providers are restricted, live performance counters remain independent.
 
-## Local data
+## Shortcuts
+
+| Keys | Action |
+| --- | --- |
+| <kbd>Ctrl</kbd> + <kbd>B</kbd> | Switch between the full sidebar and the icon rail. |
+| Type / <kbd>Backspace</kbd> | Filter a table or remove a character. |
+| Arrow keys / <kbd>Enter</kbd> | Navigate process rows, expand a group or inspect a process. |
+| <kbd>Shift</kbd> + <kbd>F10</kbd> or <kbd>Menu</kbd> | Open the selected process's menu. |
+| <kbd>Esc</kbd> | Dismiss the active menu, close a detail view or clear the filter. |
+| <kbd>Home</kbd> / <kbd>End</kbd> / <kbd>PgUp</kbd> / <kbd>PgDn</kbd> | Scroll the current view. |
+
+## Privacy and local data
 
 Pulse keeps history (including leading executable names), a theme preference
 and a session lock under `%LOCALAPPDATA%\Pulse`. History is pruned at startup
@@ -73,15 +106,23 @@ remove this folder. Pulse has no telemetry or cloud backend.
 
 ## Build from source
 
-Use stable x64 MSVC Rust with rustfmt and Clippy, Visual Studio C++ desktop
-build tools including the x64 CRT, and the Windows SDK. From PowerShell:
+Install [stable Rust](https://rustup.rs) with rustfmt and Clippy, Visual Studio
+C++ desktop tools for your architecture and the Windows SDK (including the
+DirectX shader compiler). ARM64 builds also need LLVM/Clang on `PATH`.
+From PowerShell in the repository:
 
 ```powershell
-cargo run --release --locked
 .\release.ps1
 ```
 
-The script checks formatting, runs tests and Clippy, links the portable
-executable, and verifies `dist\Pulse-windows-x64.zip`. It also updates
-`dist\Pulse.exe` unless it is running. In that case, close Pulse and extract
-the updated ZIP before relaunching.
+The script defaults to the PC's architecture. It checks formatting, runs
+tests and Clippy, and verifies the executable's machine type and contents
+of `dist\Pulse-windows-<arch>.zip`. Close Pulse before replacing `dist\Pulse.exe`.
+For a cross-build, install the matching MSVC libraries and Rust target, then
+pass `-Architecture arm64` or `-Architecture x64`. Cross-builds compile tests
+without running them. Each push to `main` runs both builds and tests on
+native Windows runners in [GitHub Actions](https://github.com/rusty-win-tools/Pulse/actions/workflows/windows.yml).
+
+The sampler lives in `src\monitor.rs`, Windows counters in `src\counters.rs`,
+and the dashboard and design tokens in `src\ui`. `src\inventory.ps1` reads
+hardware details using the Windows providers.

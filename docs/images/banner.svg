@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 336" width="1200" height="336" font-family="Segoe UI, Arial, sans-serif" fill="#f0f5fc">
+  <title>Pulse overview</title>
+  <desc>Example CPU, memory and GPU readings with separate time series.</desc>
+  <defs>
+    <linearGradient id="sky" x2="1" y2="1">
+      <stop stop-color="#155552"/><stop offset=".6" stop-color="#12283c"/><stop offset="1" stop-color="#302854"/>
+    </linearGradient>
+    <linearGradient id="area" x2="0" y2="1">
+      <stop stop-color="#60e6c4" stop-opacity=".4"/><stop offset="1" stop-color="#60e6c4" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="336" rx="24" fill="url(#sky)"/>
+  <path d="M0 183Q195 25 467 173T1200 79M0 222Q195 64 467 212T1200 118M0 261Q195 103 467 251T1200 157" fill="none" stroke="#83e7ef" stroke-opacity=".2"/>
+  <rect x="70" y="28" width="1060" height="280" rx="20" fill="#090e17" stroke="#51807e"/>
+  <path d="M97 63h10l6-14 9 28 7-14h12" fill="none" stroke="#60e6c4" stroke-width="3" stroke-linejoin="round"/>
+  <text x="154" y="71" font-size="24" font-weight="600">Pulse</text>
+  <text x="240" y="70" font-size="19" fill="#a9bad0">Overview</text>
+  <circle cx="998" cy="63" r="5" fill="#60e6c4"/>
+  <text x="1014" y="70" font-size="18" fill="#a9bad0">Last 2 min</text>
+  <g fill="#111a28" stroke="#253347">
+    <rect x="96" y="96" width="324" height="186" rx="15"/>
+    <rect x="438" y="96" width="324" height="186" rx="15"/>
+    <rect x="780" y="96" width="324" height="186" rx="15"/>
+  </g>
+  <g font-size="19" font-weight="600">
+    <text x="120" y="135" fill="#60e6c4">CPU</text>
+    <text x="462" y="135" fill="#b89fff">Memory</text>
+    <text x="804" y="135" fill="#6ec7ff">GPU</text>
+  </g>
+  <g font-size="36" font-weight="600">
+    <text x="120" y="180">23.4%</text><text x="462" y="180">14.8 / 32 GiB</text><text x="804" y="180">8.2%</text>
+  </g>
+  <path d="M120 245l22-7 22 4 17-19 14 8 11-33 20 45 22-13 29 6 20-20 19 24 22-10 24 5 34-10v45H120Z" fill="url(#area)"/>
+  <g fill="none" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M120 245l22-7 22 4 17-19 14 8 11-33 20 45 22-13 29 6 20-20 19 24 22-10 24 5 34-10" stroke="#60e6c4"/>
+    <path d="M462 240l20-1 12-6 35 2 14-9 43 1 4-13 31 1 20-9 35 4 12-5 50 2" stroke="#b89fff"/>
+    <path d="M804 249l28-1 16-23 16 21 26-4 16 5 18-44 15 39 21 5 19-6 12 6 19-20 20 15 50-3" stroke="#6ec7ff"/>
+  </g>
+</svg>
