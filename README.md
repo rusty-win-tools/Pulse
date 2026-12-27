@@ -1,5 +1,5 @@
 <p align="center"><img src="docs/images/banner.svg" width="100%" alt="Pulse overview illustrated with example CPU, memory and GPU trends"></p>
-<h1 align="center">Pulse</h1>
+<h1 align="center"><img src="docs/images/icon.svg" width="40" height="40" align="middle" alt=""> Pulse</h1>
 <p align="center">See what is using your Windows PC now, then rewind to the moment it slowed down.</p>
 <p align="center"><a href="https://github.com/rusty-win-tools/Pulse/actions/workflows/windows.yml?query=branch%3Amain">Windows downloads</a> &middot; <a href="#shortcuts">Shortcuts</a> &middot; <a href="#what-the-numbers-mean">Reading the numbers</a> &middot; <a href="#build-from-source">Build</a></p>
 
