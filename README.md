@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/images/banner.svg" width="100%" alt="Pulse overview illustrated with example CPU, memory and GPU trends"></p>
 <h1 align="center"><img src="docs/images/icon.svg" width="40" height="40" align="middle" alt=""> Pulse</h1>
 <p align="center">See what is using your Windows PC now, then rewind to the moment it slowed down.</p>
-<p align="center"><a href="https://github.com/rusty-win-tools/Pulse/actions/workflows/windows.yml?query=branch%3Amain">Windows downloads</a> &middot; <a href="#shortcuts">Shortcuts</a> &middot; <a href="#what-the-numbers-mean">Reading the numbers</a> &middot; <a href="#build-from-source">Build</a></p>
+<p align="center"><a href="https://github.com/rusty-win-tools/Pulse/releases/latest">Windows downloads</a> &middot; <a href="#shortcuts">Shortcuts</a> &middot; <a href="#what-the-numbers-mean">Reading the numbers</a> &middot; <a href="#build-from-source">Build</a></p>
 
 Pulse is a native Rust and GPUI performance monitor for Windows 11. Keep the
 small floating monitor over a game or an editor, or open the dashboard to
@@ -9,13 +9,13 @@ compare processes, hardware, power and the last 24 hours of activity.
 
 ## Get Pulse
 
-Open the [latest successful Windows build](https://github.com/rusty-win-tools/Pulse/actions/workflows/windows.yml?query=branch%3Amain)
-and scroll to **Artifacts**. Sign in with repository access to download.
+Sign in with repository access to download. The [latest release](https://github.com/rusty-win-tools/Pulse/releases/latest)
+also includes standalone executables and `SHA256SUMS.txt`.
 
 | Your PC | Download |
 | --- | --- |
-| Intel or AMD, 64-bit | `Pulse-windows-x64.zip` |
-| Windows on Arm, including Snapdragon | `Pulse-windows-arm64.zip` |
+| Intel or AMD, 64-bit | [Pulse-windows-x64.zip](https://github.com/rusty-win-tools/Pulse/releases/latest/download/Pulse-windows-x64.zip) |
+| Windows on Arm, including Snapdragon | [Pulse-windows-arm64.zip](https://github.com/rusty-win-tools/Pulse/releases/latest/download/Pulse-windows-arm64.zip) |
 
 Extract the ZIP and open `Pulse.exe`. No installer, administrator account or
 background service is needed. Pulse requires a working DirectX graphics driver.
@@ -120,8 +120,10 @@ tests and Clippy, and verifies the executable's machine type and contents
 of `dist\Pulse-windows-<arch>.zip`. Close Pulse before replacing `dist\Pulse.exe`.
 For a cross-build, install the matching MSVC libraries and Rust target, then
 pass `-Architecture arm64` or `-Architecture x64`. Cross-builds compile tests
-without running them. Each push to `main` runs both builds and tests on
-native Windows runners in [GitHub Actions](https://github.com/rusty-win-tools/Pulse/actions/workflows/windows.yml).
+without running them. [GitHub Actions](https://github.com/rusty-win-tools/Pulse/actions/workflows/windows.yml)
+checks pull requests and `main` on both native architectures. Passing `main`
+builds publish a versioned GitHub Release. [Microsoft Store packaging and submission](https://github.com/rusty-win-tools/Pulse/blob/main/store/README.md)
+use the same verified binaries.
 
 The sampler lives in `src\monitor.rs`, Windows counters in `src\counters.rs`,
 and the dashboard and design tokens in `src\ui`. `src\inventory.ps1` reads
