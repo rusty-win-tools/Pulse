@@ -164,15 +164,8 @@ impl Theme {
         columns: usize,
         tiles: impl IntoIterator<Item = E>,
     ) -> Div {
-        let mut tiles: Vec<_> = tiles.into_iter().collect();
-        let columns = columns.min(tiles.len()).max(1);
-        let tail = tiles.len() % columns;
-        if tail == 0 {
-            return self.fixed_grid(columns, tiles);
-        }
-        let last = tiles.split_off(tiles.len() - tail);
-        self.fixed_grid(columns, tiles)
-            .child(self.fixed_grid(tail, last).col_span_full())
+        let tiles: Vec<_> = tiles.into_iter().collect();
+        self.fixed_grid(columns.min(tiles.len()), tiles)
     }
 
     fn fixed_grid<E: Styled + IntoElement>(

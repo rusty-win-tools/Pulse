@@ -69,17 +69,23 @@ impl Dashboard {
     ) -> Div {
         let compact = height < px(if t.large { 960. } else { 860. });
         let collapsed = self.nav_collapsed;
-        let mut header = row().flex_shrink_0().justify_center();
-        if !collapsed {
-            header = header
+        let mut header = if collapsed {
+            col()
+                .items_center()
+                .gap(px(tokens::SPACE))
+                .child(brand(t.accent))
+        } else {
+            row()
                 .pl(px(tokens::SPACE))
                 .text_size(px(t.scale.heading))
                 .font_weight(FontWeight::BOLD)
                 .text_color(rgb(t.accent))
                 .child(brand(t.accent))
                 .child("Pulse")
-                .child(div().flex_1().min_w_0());
+                .child(div().flex_1().min_w_0())
         }
+        .flex_shrink_0()
+        .justify_center();
         let (chevron, hint) = if collapsed {
             ("\u{e76c}", "Expand sidebar (Ctrl+B)")
         } else {
