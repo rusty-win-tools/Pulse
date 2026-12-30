@@ -5,7 +5,9 @@ use crate::{
 use gpui::{prelude::*, *};
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
+mod ai;
 mod apps;
+mod calls;
 mod charts;
 mod components;
 mod details;
@@ -27,7 +29,7 @@ use components::{Layout, cell, col, dot, icon, row, text_cell, title};
 use scroll::scrollbar;
 use tokens::Theme;
 
-const TABS: [&str; 14] = [
+const TABS: [&str; 15] = [
     "Overview",
     "Processes",
     "History",
@@ -42,6 +44,7 @@ const TABS: [&str; 14] = [
     "Users",
     "Services",
     "Details",
+    "AI usage",
 ];
 const RESOURCES: [&str; 4] = ["CPU", "Memory", "Disk", "GPU"];
 
@@ -103,6 +106,8 @@ fn values(s: &Snapshot) -> [Option<f32>; 5] {
 
 pub struct Dashboard {
     data: Shared,
+    ai: ai::View,
+    awake: crate::awake::KeepAwake,
     mini: bool,
     light: bool,
     tab: usize,
@@ -124,6 +129,7 @@ pub struct Dashboard {
     disk: Option<u32>,
     disk_hardware: bool,
     interface: Option<u64>,
+    calls: calls::View,
     all_interfaces: bool,
     compare_interfaces: bool,
     addresses: bool,
@@ -169,6 +175,11 @@ impl Dashboard {
             }
         })
         .detach();
+        cx.on_app_quit(|this, _| {
+            this.awake.stop();
+            async {}
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
             let mut last = None;
             loop {
@@ -185,7 +196,7 @@ impl Dashboard {
                                 d.scanning_startup,
                             )
                         };
-                        if last != Some(stamp) {
+                        if view.awake.refresh() || last != Some(stamp) {
                             last = Some(stamp);
                             cx.notify();
                         }
@@ -199,6 +210,8 @@ impl Dashboard {
         .detach();
         Self {
             data,
+            ai: Default::default(),
+            awake: Default::default(),
             mini,
             light,
             tab: 0,
@@ -220,6 +233,7 @@ impl Dashboard {
             disk: None,
             disk_hardware: false,
             interface: None,
+            calls: Default::default(),
             all_interfaces: false,
             compare_interfaces: false,
             addresses: false,
@@ -268,6 +282,10 @@ impl Dashboard {
             cx.stop_propagation();
             return;
         }
+        if self.tab == ai::TAB && self.ai_key(k, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if matches!(k.key.as_str(), "home" | "end" | "pageup" | "pagedown") {
             let scroll = self.current_scroll();
             let page = scroll.bounds().size.height * 0.9;
@@ -296,6 +314,9 @@ impl Dashboard {
             if k.key == "escape" {
                 if self.confirm {
                     self.confirm = false;
+                } else if self.calls.open {
+                    self.calls.open = false;
+                    self.to_top();
                 } else if self.selected.is_some() {
                     self.close_inspector();
                 } else {
@@ -370,6 +391,7 @@ impl Dashboard {
         self.gpu = None;
         self.engine = None;
         self.interface = None;
+        self.calls.open = false;
         self.compare_interfaces = false;
         self.disk = None;
         self.session = None;
@@ -387,7 +409,9 @@ impl Dashboard {
         self.reset_scroll();
     }
     fn header(&self, f: &Frame, error: String, t: Theme, cx: &mut Context<Self>) -> Div {
-        let (status, color) = if !error.is_empty() {
+        let (status, color) = if self.tab == ai::TAB {
+            ("Local records only".into(), t.sub)
+        } else if !error.is_empty() {
             (error, t.danger)
         } else if chrono::Local::now().timestamp() - f.sample.at > 8 {
             ("Readings are stale".into(), t.warning)
@@ -401,6 +425,16 @@ impl Dashboard {
             .child(div().flex_1());
         if !self.status.is_empty() && self.selected.is_none() {
             head = head.child(t.dim(&self.status).min_w_0().truncate());
+        }
+        if let Some(target) = self.awake.target() {
+            head = head.child(
+                t.button("awake-status", "Keep awake on", true)
+                    .tooltip(t.hint(&format!("{target}   /   Manage in Power")))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.navigate(4);
+                        cx.notify()
+                    })),
+            );
         }
         head = head
             .child(dot(color))
@@ -456,6 +490,7 @@ impl Render for Dashboard {
             10 => self.app_history(&f, t, cx),
             11 => self.users(&f, t, cx),
             12 => self.services(t, cx),
+            ai::TAB => self.ai_usage(t, cx),
             _ => self.overview(&f, t, cx),
         };
         let inset = px(layout.inset);

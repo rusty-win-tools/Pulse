@@ -116,6 +116,9 @@ impl Dashboard {
                     &p.path
                 })),
         );
+        if !self.confirm {
+            root = root.child(self.awake_panel(current, t, cx));
+        }
         let charts = ["CPU", "Memory", "I/O", "GPU"]
             .into_iter()
             .enumerate()

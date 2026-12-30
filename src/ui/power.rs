@@ -34,6 +34,74 @@ fn stats(points: &[Option<f32>]) -> (Option<f32>, Option<f32>) {
 }
 
 impl Dashboard {
+    pub(super) fn awake_panel(
+        &self,
+        task: Option<&Process>,
+        t: Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let mut heading = row().flex_wrap().child(title("Keep awake"));
+        let mut panel = t.panel();
+        if let Some(target) = self.awake.target() {
+            heading = heading
+                .child(t.tag("On", t.accent))
+                .child(
+                    text_cell(target)
+                        .max_w_full()
+                        .id("awake-job")
+                        .tooltip(t.hint(target)),
+                )
+                .child(
+                    t.button("awake-off", "Turn off", false)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.awake.stop();
+                            cx.notify();
+                        })),
+                );
+            panel = panel.child(heading).child(t.dim(
+                "Requesting no idle sleep until the selected process exits or you close the dashboard. The display can still turn off.",
+            ));
+        } else {
+            heading = heading.child(t.tag("Off", t.sub)).child(div().flex_1());
+            let hint = if let Some(task) = task {
+                if let Some(reason) = crate::awake::restriction(task) {
+                    reason
+                } else {
+                    let target = task.clone();
+                    heading = heading.child(
+                        t.button("awake-on", "Keep awake until exit", false)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.awake.start(&target);
+                                cx.notify();
+                            })),
+                    );
+                    "Request no idle sleep for the PC while this process runs. The display can turn off and Windows power policies still apply."
+                }
+            } else if self.selected.is_some() {
+                "This process has exited."
+            } else {
+                heading = heading.child(t.button("pick-job", "Choose process", false).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.navigate(1);
+                        this.frozen = None;
+                        this.grouped = false;
+                        this.status = "Open a process to keep the PC awake.".into();
+                        cx.notify();
+                    }),
+                ));
+                "Open a running job in Processes to request no idle sleep until it exits. No power plan changes."
+            };
+            panel = panel.child(heading).child(t.dim(hint));
+        }
+        if let Some(notice) = &self.awake.notice {
+            panel = panel.child(match notice {
+                Ok(text) => t.dim(text),
+                Err(text) => t.dim(text).text_color(rgb(t.danger)),
+            });
+        }
+        panel
+    }
+
     pub(super) fn power(&self, f: &Frame, t: Theme, cx: &mut Context<Self>) -> Div {
         let d = self.data.lock().unwrap();
         let columns = self.layout.columns(610., 2);
@@ -50,7 +118,7 @@ impl Dashboard {
                 plan.push(t.stat(name, value));
             }
         }
-        let mut root = t.stack().child(
+        let mut root = t.stack().child(self.awake_panel(None, t, cx)).child(
             t.glow(t.accent)
                 .child(t.grid(self.layout.resource_columns(), current)),
         );

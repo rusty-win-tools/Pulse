@@ -208,6 +208,7 @@ pub struct Device {
 #[derive(Default)]
 pub struct Data {
     pub network_history: VecDeque<crate::network::Traffic>,
+    pub calls: crate::calls::History,
     pub task_history: VecDeque<TaskSample>,
     pub demand: std::collections::HashMap<(u32, u64), Demand>,
     pub sessions: Vec<crate::system::Session>,
@@ -561,6 +562,7 @@ pub fn start() -> Shared {
                 })
                 .collect();
             let mut d = data.lock().unwrap();
+            d.calls.record(&frame);
             d.network_history
                 .push_back(frame.adapters.iter().map(|a| (a.id, a.rate)).collect());
             if d.network_history.len() > 60 {

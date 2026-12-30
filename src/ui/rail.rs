@@ -104,8 +104,9 @@ impl Dashboard {
         let symbols = [
             "\u{e80f}", "\u{e9d9}", "\u{e81c}", "\u{e7e8}", "\u{e945}", "\u{e950}", "\u{e964}",
             "\u{e7f4}", "\u{eda2}", "\u{e968}", "\u{e823}", "\u{e716}", "\u{e713}", "\u{e9d5}",
+            "\u{e8ef}",
         ];
-        for i in [0usize, 1, 13, 2, 10, 3, 11, 12, 5, 6, 7, 8, 9, 4] {
+        for i in [0usize, 1, 13, 2, 10, ai::TAB, 3, 11, 12, 5, 6, 7, 8, 9, 4] {
             if collapsed && i == 5 {
                 nav = nav.child(t.divider().my(px(tokens::COLUMN_GAP)));
             } else if !collapsed && matches!(i, 0 | 5) {

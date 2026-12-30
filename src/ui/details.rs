@@ -308,14 +308,17 @@ impl Dashboard {
     }
 
     fn network(&self, d: &monitor::Data, f: &Frame, t: Theme, cx: &mut Context<Self>) -> Div {
+        let mut root = t.stack().child(self.network_modes(f, t, cx));
+        if self.calls.open {
+            return root.child(self.call_quality(d, f, t, cx));
+        }
         let peak = d
             .recent
             .iter()
             .flat_map(|v| [v.rx, v.tx])
             .flatten()
             .fold(1., f32::max);
-        let mut root = t
-            .stack()
+        root = root
             .child(
                 t.grid(
                     2,
@@ -445,7 +448,13 @@ impl Dashboard {
             }
             let mut card = t.panel().child(heading).child(t.dim(a.description.clone()));
             if let Some(wifi) = &a.wireless {
-                card = card.child(t.dim(wifi.clone()).text_color(rgb(t.accent)));
+                card = card.child(t.dim(&wifi.detail).text_color(rgb(
+                    if wifi.link.percent().is_some() {
+                        t.accent
+                    } else {
+                        t.sub
+                    },
+                )));
             }
             let history = |i: usize| {
                 d.network_history

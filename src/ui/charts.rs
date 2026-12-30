@@ -26,6 +26,7 @@ pub(super) struct Trend {
     pub note: Option<String>,
     limit: f32,
     height: f32,
+    marks: Vec<usize>,
 }
 impl Trend {
     pub fn new(points: Vec<Option<f32>>, color: u32, unit: Unit) -> Self {
@@ -39,6 +40,7 @@ impl Trend {
             unit,
             limit,
             height: tokens::PLOT,
+            marks: Vec::new(),
             note: None,
         }
     }
@@ -48,6 +50,10 @@ impl Trend {
     }
     pub fn height(mut self, height: f32) -> Self {
         self.height = height;
+        self
+    }
+    pub fn marks(mut self, indices: &[usize]) -> Self {
+        self.marks.extend_from_slice(indices);
         self
     }
     pub fn note(mut self, note: impl Into<String>) -> Self {
@@ -131,6 +137,12 @@ impl Trend {
                 marker(end - 1, self.points[end - 1].unwrap(), window);
             }
             start = end + 1;
+        }
+        for &i in &self.marks {
+            window.paint_quad(fill(
+                Bounds::new(at(x(i) - 1., 0.), size(px(2.), px(height))),
+                rgba((t.warning << 8) | 0xdb),
+            ));
         }
         if hovered {
             let pos = (f32::from(window.mouse_position().x - origin.x) / width).clamp(0., 1.);

@@ -5,7 +5,11 @@ use std::{
 };
 use windows::Win32::{
     Foundation::HANDLE,
-    NetworkManagement::{IpHelper::*, Ndis::IfOperStatusUp, WiFi::*},
+    NetworkManagement::{
+        IpHelper::*,
+        Ndis::{IfOperStatusUp, MediaConnectStateDisconnected},
+        WiFi::*,
+    },
     Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC},
 };
 
@@ -24,7 +28,7 @@ pub struct Adapter {
     pub connected: bool,
     pub hardware: bool,
     pub kind: &'static str,
-    pub wireless: Option<String>,
+    pub wireless: Option<Wireless>,
     pub link: [u64; 2],
     pub rate: [Option<f32>; 2],
     pub packet_rate: [Option<f32>; 2],
@@ -34,6 +38,47 @@ pub struct Adapter {
     pub discarded: [u64; 2],
     pub mtu: u32,
     pub addresses: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    Signal(u8),
+    Disconnected,
+    Unavailable,
+}
+
+impl Link {
+    pub fn percent(self) -> Option<u8> {
+        match self {
+            Self::Signal(value) => Some(value),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Wireless {
+    pub link: Link,
+    pub detail: String,
+}
+
+impl Wireless {
+    fn unavailable(code: u32) -> Self {
+        use windows_sys::Win32::Foundation::*;
+        let reason = match code {
+            ERROR_NOT_SUPPORTED | ERROR_INVALID_PARAMETER => {
+                "Live link quality requires Windows 11 24H2 or later and driver support.".into()
+            }
+            ERROR_SERVICE_NOT_ACTIVE => "The Windows WLAN service is not running.".into(),
+            ERROR_ACCESS_DENIED => "Windows denied access to link quality.".into(),
+            0 => "Windows returned no usable link quality.".into(),
+            _ => format!("Link quality unavailable (Windows error {code})."),
+        };
+        Self {
+            link: Link::Unavailable,
+            detail: format!("Wi-Fi signal N/A   /   {reason}"),
+        }
+    }
 }
 
 fn text(s: &[u16]) -> String {
@@ -66,49 +111,64 @@ fn addresses() -> HashMap<u32, Vec<String>> {
     result
 }
 
-// Windows 11 24H2 wlanapi.h, not yet present in the generated bindings.
-// This query returns live link quality without requesting SSIDs or scanning.
-fn wireless(guid: &windows::core::GUID) -> Option<String> {
-    const QUALITY: WLAN_INTF_OPCODE = WLAN_INTF_OPCODE(19);
+// WLAN_REALTIME_CONNECTION_QUALITY from the 24H2 SDK, not in the pinned bindings.
+fn decode_quality(fields: &[u32]) -> Option<Wireless> {
+    let &[phy, quality @ 0..=100, _, _, _, links, ref rest @ ..] = fields else {
+        return None;
+    };
+    let mode = [
+        (dot11_phy_type_ht, "802.11n"),
+        (dot11_phy_type_vht, "802.11ac"),
+        (dot11_phy_type_he, "802.11ax"),
+        (dot11_phy_type_eht, "802.11be"),
+    ]
+    .into_iter()
+    .find_map(|(id, label)| (id.0 == phy as i32).then_some(label))
+    .unwrap_or("Wi-Fi");
+    let mut detail = format!("{mode}   /   Signal {quality}%");
+    // The first link starts with ID + padding, MHz, bandwidth, RSSI.
+    if links > 0
+        && let [_, mhz, _, rssi, ..] = rest
+        && *mhz > 0
+    {
+        detail.push_str(&format!("   /   {mhz} MHz   /   {} dBm", *rssi as i32));
+    }
+    Some(Wireless {
+        link: Link::Signal(quality as u8),
+        detail,
+    })
+}
+
+// Query only the current link, without requesting SSIDs, location or a network scan.
+fn wireless(guid: &windows::core::GUID) -> Wireless {
+    const REALTIME_CONNECTION_QUALITY: WLAN_INTF_OPCODE = WLAN_INTF_OPCODE(19);
     let mut client = HANDLE::default();
     let (mut version, mut size) = (0, 0);
     let mut data = null_mut();
     unsafe {
-        if WlanOpenHandle(2, None, &mut version, &mut client) != 0 {
-            return None;
+        let status = WlanOpenHandle(2, None, &mut version, &mut client);
+        if status != 0 {
+            return Wireless::unavailable(status);
         }
-        let status = WlanQueryInterface(client, guid, QUALITY, None, &mut size, &mut data, None);
+        let status = WlanQueryInterface(
+            client,
+            guid,
+            REALTIME_CONNECTION_QUALITY,
+            None,
+            &mut size,
+            &mut data,
+            None,
+        );
         WlanCloseHandle(client, None);
         if status != 0 || data.is_null() {
-            return None;
+            return Wireless::unavailable(status);
         }
-        // Six DWORD header fields; the first link starts with ID+padding, MHz, bandwidth, RSSI.
-        let fields = std::slice::from_raw_parts(data.cast::<u32>(), size as usize / 4);
-        let result = if let [phy, quality, _, _, _, links, rest @ ..] = fields
-            && *quality <= 100
-        {
-            let mode = [
-                (dot11_phy_type_ht, "802.11n"),
-                (dot11_phy_type_vht, "802.11ac"),
-                (dot11_phy_type_he, "802.11ax"),
-                (dot11_phy_type_eht, "802.11be"),
-            ]
-            .into_iter()
-            .find_map(|(id, label)| (id.0 == *phy as i32).then_some(label))
-            .unwrap_or("Wi-Fi");
-            let mut line = format!("{mode}   /   Signal {quality}%");
-            if *links > 0
-                && let [_, mhz, _, rssi, ..] = rest
-                && *mhz > 0
-            {
-                line.push_str(&format!("   /   {mhz} MHz   /   {} dBm", *rssi as i32));
-            }
-            Some(line)
-        } else {
-            None
-        };
+        let result = decode_quality(std::slice::from_raw_parts(
+            data.cast::<u32>(),
+            size as usize / 4,
+        ));
         WlanFreeMemory(data);
-        result
+        result.unwrap_or_else(|| Wireless::unavailable(0))
     }
 }
 
@@ -175,11 +235,21 @@ impl Tracker {
                         IF_TYPE_PROP_VIRTUAL => "Virtual",
                         _ => "Network",
                     },
-                    wireless: if connected && r.Type == IF_TYPE_IEEE80211 {
-                        wireless(&r.InterfaceGuid)
-                    } else {
-                        None
-                    },
+                    wireless: (r.Type == IF_TYPE_IEEE80211).then(|| {
+                        if connected {
+                            wireless(&r.InterfaceGuid)
+                        } else if r.MediaConnectState == MediaConnectStateDisconnected {
+                            Wireless {
+                                link: Link::Disconnected,
+                                detail: "Wi-Fi disconnected   /   No current signal".into(),
+                            }
+                        } else {
+                            Wireless {
+                                link: Link::Unavailable,
+                                detail: "Wi-Fi signal N/A   /   The adapter is not active.".into(),
+                            }
+                        }
+                    }),
                     link: [r.ReceiveLinkSpeed, r.TransmitLinkSpeed],
                     rate: [rx, tx],
                     packet_rate: [rx_packets, tx_packets],
@@ -209,6 +279,18 @@ impl Tracker {
 
 #[cfg(test)]
 mod tests {
+    use super::{Link, decode_quality};
+
+    #[test]
+    fn quality_uses_the_live_percentage_not_rssi_or_a_missing_field() {
+        let point = decode_quality(&[7, 65, 0, 0, 0, 1, 0, 5180, 80, (-68i32) as u32]).unwrap();
+        assert_eq!(point.link, Link::Signal(65));
+        assert!(point.detail.contains("-68 dBm"));
+        assert_eq!(decode_quality(&[0; 6]).unwrap().link.percent(), Some(0));
+        assert!(decode_quality(&[0; 5]).is_none());
+        assert!(decode_quality(&[0, 101, 0, 0, 0, 0]).is_none());
+    }
+
     #[test]
     fn fresh_or_reset_counters_do_not_generate_traffic_spikes() {
         let now = [40, 90, 7, 10];

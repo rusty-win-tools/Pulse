@@ -1,5 +1,8 @@
 #![windows_subsystem = "windows"]
 mod activity;
+mod allowance;
+mod awake;
+mod calls;
 mod counters;
 mod desktop;
 mod gpu;
