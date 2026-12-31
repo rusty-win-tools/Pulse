@@ -245,10 +245,19 @@ fn row(title: &str, state: &str, body: String, pid: Option<u32>, session: Option
     json!({"name":title,"state":state,"body":body,"pid":pid,"session":session})
 }
 
+fn properties(title: &str, state: &str, fields: &[(&str, String)]) -> Value {
+    let search = fields
+        .iter()
+        .map(|(key, value)| format!("{key}: {value}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut item = row(title, state, search, None, None);
+    item["fields"] = json!(fields);
+    item
+}
+
 fn inventory(data: &Data, scan: &desktop::Inventory) -> Vec<Value> {
     let mut rows = Vec::new();
-    let mut add =
-        |kind: &str, name: &str, text: String| rows.push(row(name, kind, text, None, None));
     for (kind, name, text) in &scan.facts {
         let group = match kind {
             4 => "Battery",
@@ -258,56 +267,64 @@ fn inventory(data: &Data, scan: &desktop::Inventory) -> Vec<Value> {
             9 => "Network",
             _ => "Hardware",
         };
-        add(group, name, text.clone());
+        rows.push(row(name, group, text.clone(), None, None));
     }
     for m in &scan.modules {
-        add(
-            "Memory",
+        rows.push(properties(
             &m.slot,
-            format!(
-                "{} • {} • {}\n{}  {}",
-                monitor::bytes(m.capacity as f32),
-                m.kind,
-                m.speed,
-                m.manufacturer,
-                m.part
-            ),
-        );
+            "Memory",
+            &[
+                ("Capacity", monitor::bytes(m.capacity as f32)),
+                ("Type", m.kind.clone()),
+                ("Speed", m.speed.clone()),
+                ("Manufacturer", m.manufacturer.clone()),
+                ("Part number", m.part.clone()),
+            ],
+        ));
     }
     for p in &scan.page_files {
-        add(
-            "Page file",
+        rows.push(properties(
             &p.name,
-            format!(
-                "{} MiB in use • {} MiB peak • {} MiB capacity",
-                p.used, p.peak, p.capacity
-            ),
-        );
+            "Page file",
+            &[
+                ("In use", format!("{} MiB", p.used)),
+                ("Peak", format!("{} MiB", p.peak)),
+                ("Capacity", format!("{} MiB", p.capacity)),
+            ],
+        ));
     }
     for d in &scan.displays {
-        add(
-            "Display",
+        rows.push(properties(
             &d.name,
-            format!("{}  {}\nDriver {}  {}", d.mode, d.refresh, d.driver, d.date),
-        );
+            "Display",
+            &[
+                ("Display mode", d.mode.clone()),
+                ("Refresh rate", d.refresh.clone()),
+                ("Driver", d.driver.clone()),
+                ("Driver date", d.date.clone()),
+            ],
+        ));
     }
     for (key, details) in &data.gpu_details {
-        add(
-            "DirectX",
+        rows.push(properties(
             key,
-            details
+            "DirectX",
+            &details
                 .iter()
-                .map(|(k, v)| format!("{k}   {v}"))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        );
+                .map(|(k, v)| (k.as_str(), v.clone()))
+                .collect::<Vec<_>>(),
+        ));
     }
     for n in &scan.adapters {
-        add(
-            "Network",
+        rows.push(properties(
             &n.name,
-            format!("{}\n{}   {}", n.description, n.status, n.link),
-        );
+            "Network",
+            &[
+                ("Description", n.description.clone()),
+                ("Status", n.status.clone()),
+                ("Link", n.link.clone()),
+            ],
+        ));
     }
     for d in data.devices.values() {
         let capacity = |v| monitor::bytes(v as f32);
@@ -318,43 +335,53 @@ fn inventory(data: &Data, scan: &desktop::Inventory) -> Vec<Value> {
                 capacity(v)
             }
         };
-        let mut text = format!(
-            "{} • {} • {} • {}\n{}  {}  {}\nFirmware {} • Sectors {}\n{}",
-            reported(d.size),
-            d.bus,
-            d.media,
-            d.style,
-            d.health,
-            d.state,
-            d.roles,
-            d.firmware,
-            d.sectors,
-            d.reliability
-        );
-        for p in &d.layout {
-            text.push_str(&format!(
-                "\n\nPartition {}   {} {}  {}\n{} at {} • {} free of {}",
-                p.number,
-                p.letter,
-                p.kind,
-                p.filesystem,
-                capacity(p.size),
-                capacity(p.offset),
-                if p.formatted == 0 {
-                    "N/A".to_owned()
-                } else {
-                    capacity(p.free)
-                },
-                reported(p.formatted)
-            ));
-        }
-        let mut entry = row(
+        let mut entry = properties(
             &format!("Disk {}   {}", d.number, d.model),
             "Storage",
-            text,
-            None,
-            None,
+            &[
+                ("Capacity", reported(d.size)),
+                ("Bus", d.bus.clone()),
+                ("Media", d.media.clone()),
+                ("Partition style", d.style.clone()),
+                ("Health", d.health.clone()),
+                ("State", d.state.clone()),
+                ("Roles", d.roles.clone()),
+                ("Firmware", d.firmware.clone()),
+                ("Sectors", d.sectors.clone()),
+                ("Reliability", d.reliability.clone()),
+            ],
         );
+        let mut partitions = Vec::new();
+        let mut body = entry["body"].as_str().unwrap_or_default().to_owned();
+        for p in &d.layout {
+            let title = format!("Partition {}   {}", p.number, p.letter);
+            let item = properties(
+                title.trim(),
+                "Partition",
+                &[
+                    ("Type", p.kind.clone()),
+                    ("Filesystem", p.filesystem.clone()),
+                    ("Size", capacity(p.size)),
+                    ("Offset", capacity(p.offset)),
+                    ("Formatted", reported(p.formatted)),
+                    (
+                        "Free",
+                        if p.formatted == 0 {
+                            "N/A".into()
+                        } else {
+                            capacity(p.free)
+                        },
+                    ),
+                ],
+            );
+            body.push_str(&format!(
+                "\n{title}\n{}",
+                item["body"].as_str().unwrap_or_default()
+            ));
+            partitions.push(item);
+        }
+        entry["body"] = Value::String(body);
+        entry["partitions"] = Value::Array(partitions);
         entry["disk"] = json!(d.number);
         entry["letters"] = json!(
             d.layout
@@ -393,42 +420,40 @@ impl Scan {
                         .iter()
                         .map(|t| t.stats.read.zip(t.stats.write).map(|_| t.io))
                         .sum();
-                    row(
+                    let mut user = properties(
                         &s.name,
                         s.state,
-                        format!(
-                            "Session {}  •  {} processes\nCPU {:.1}%  •  Combined working sets {}  •  I/O {}",
-                            s.id,
-                            session.len(),
-                            cpu,
-                            monitor::bytes(memory), io.map_or_else(|| "N/A".into(), monitor::rate)
-                        ),
-                        None,
-                        Some(s.id),
-                    )
+                        &[
+                            ("Session", s.id.to_string()),
+                            ("Processes", session.len().to_string()),
+                            ("CPU", format!("{cpu:.1}%")),
+                            ("Combined working sets", monitor::bytes(memory)),
+                            ("I/O", io.map_or_else(|| "N/A".into(), monitor::rate)),
+                        ],
+                    );
+                    user["session"] = json!(s.id);
+                    user
                 })
                 .collect(),
             "services" => system::list_services()?
                 .iter()
                 .map(|s| {
                     let pid = (s.pid != 0).then_some(s.pid);
-                    let host = tasks
-                        .iter()
-                        .find(|t| t.pid == s.pid);
+                    let host = tasks.iter().find(|t| t.pid == s.pid);
                     let name = host.map_or("Unavailable", |t| &t.name);
-                    let mut service = row(
+                    let mut service = properties(
                         &s.display,
                         s.state,
-                        format!(
-                            "{}\n{}",
-                            s.name,
-                            pid.map_or("No current host".into(), |id| format!(
-                                "{name}  •  PID {id}"
-                            ))
-                        ),
-                        pid,
-                        None,
+                        &[
+                            ("Service", s.name.clone()),
+                            (
+                                "Host process",
+                                pid.map_or("No current host", |_| name).into(),
+                            ),
+                            ("PID", pid.map_or_else(|| "N/A".into(), |id| id.to_string())),
+                        ],
                     );
+                    service["pid"] = json!(pid);
                     service["service"] = json!(s.name);
                     service["started"] = json!(host.map(|t| t.started));
                     service
@@ -461,31 +486,34 @@ impl Scan {
                 } else {
                     let mut result = Vec::new();
                     if let Some(ms) = data.firmware_ms {
-                        result.push(row(
+                        let mut firmware = row(
                             "Firmware startup",
                             "BIOS",
                             format!("POST took {ms} ms"),
                             None,
                             None,
-                        ));
+                        );
+                        firmware["firmware_ms"] = json!(ms);
+                        result.push(firmware);
                     }
                     for item in &data.startup {
-                        let mut entry = row(
+                        let delay = item.delay(&data.impact);
+                        let mut entry = properties(
                             &item.name,
                             item.status(),
-                            format!(
-                                "{}\n{}   {}\nLatest matching delay: {}",
-                                item.source,
-                                item.image,
-                                item.company,
-                                item.delay(&data.impact).unwrap_or("Unavailable")
-                            ),
-                            None,
-                            None,
+                            &[
+                                ("Source", item.source.clone()),
+                                ("Executable", item.image.clone()),
+                                ("Publisher", item.company.clone()),
+                                (
+                                    "Latest matching delay",
+                                    delay.unwrap_or("No matching delay").into(),
+                                ),
+                            ],
                         );
                         entry["image"] = json!(item.image);
                         entry["source"] = json!(item.source);
-                        entry["delay"] = json!(item.delay(&data.impact));
+                        entry["delay"] = json!(delay);
                         result.push(entry);
                     }
 
@@ -507,6 +535,46 @@ impl Scan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inventory_keeps_partition_details_searchable_without_guessing_free_space() {
+        let mut data = Data::default();
+        data.devices.insert(
+            2,
+            monitor::Device {
+                number: 2,
+                model: "Drive".into(),
+                size: 1 << 30,
+                bus: "USB".into(),
+                media: "SSD".into(),
+                health: String::new(),
+                state: String::new(),
+                style: "GPT".into(),
+                roles: String::new(),
+                sectors: String::new(),
+                reliability: String::new(),
+                firmware: String::new(),
+                layout: vec![monitor::Partition {
+                    number: 1,
+                    letter: String::new(),
+                    kind: "Recovery".into(),
+                    size: 1 << 20,
+                    offset: 0,
+                    filesystem: String::new(),
+                    formatted: 0,
+                    free: 0,
+                }],
+            },
+        );
+        let rows = inventory(&data, &desktop::Inventory::default());
+        assert!(rows[0]["body"].as_str().unwrap().contains("Recovery"));
+        assert!(
+            rows[0]["partitions"][0]["fields"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(["Free", "N/A"]))
+        );
+    }
 
     #[test]
     fn parent_and_child_links_reject_reused_or_unknown_lifetimes() {

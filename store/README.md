@@ -6,8 +6,10 @@ after it is restored to `.github/workflows/store-publish.yml` and enabled.
 
 Merging a PR into `main`, including an admin merge, triggers a GitHub release
 after the security checks, tests and native builds pass. It includes per-user
-MSI installers, portable EXEs and ZIPs for x64 and ARM64, and SHA-256 checksums.
+MSI installers and complete WinUI 3 ZIPs for x64 and ARM64, and SHA-256 checksums.
 The GitHub release workflow does not package or submit to the Microsoft Store.
+The archived Store packager targets the classic executable and must be updated
+to include the full WinUI payload before it can be re-enabled.
 
 ## First submission
 

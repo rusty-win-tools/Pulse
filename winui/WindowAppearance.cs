@@ -1,15 +1,14 @@
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 
 namespace RustyPreview;
 
 internal sealed record WindowPreferences(string Theme, bool Compact);
 
-internal sealed class WindowAppearance(FrameworkElement root, NavigationView nav,
-    Func<object, Task<WindowPreferences>> send, Action<string> warn, bool controlsTheme = true)
+internal sealed class WindowAppearance(FrameworkElement root, Action<bool> setCompact,
+    Action<string> markTheme, Func<object, Task<WindowPreferences>> send, Action<string> warn)
 {
-    private WindowPreferences preferences = new("System", false);
-    private bool changed;
+    private WindowPreferences preferences = new("Dark", false);
+    private bool changed, compact, narrow;
 
     internal async Task RestoreAsync()
     {
@@ -19,50 +18,42 @@ internal sealed class WindowAppearance(FrameworkElement root, NavigationView nav
             if (changed) return;
             preferences = stored;
             ApplyTheme();
-            if (stored.Compact) nav.IsPaneOpen = false;
+            Fit(narrow);
         }
         catch (PreviewException error) { warn($"Could not load window preferences. {error.Message}"); }
     }
 
-    internal void Fit(bool narrow) => nav.IsPaneOpen = !narrow && !preferences.Compact;
+    internal void Fit(bool isNarrow)
+    {
+        narrow = isNarrow;
+        compact = narrow || preferences.Compact;
+        setCompact(compact);
+    }
 
     internal Task TogglePaneAsync()
     {
-        nav.IsPaneOpen = !nav.IsPaneOpen;
-        preferences = preferences with { Compact = !nav.IsPaneOpen };
+        compact = !compact;
+        setCompact(compact);
+        preferences = preferences with { Compact = compact };
         return SaveAsync();
     }
 
-    internal void ShowMenu(FrameworkElement anchor)
+    internal Task SelectThemeAsync(string theme)
     {
-        var menu = new MenuFlyout();
-        foreach (string theme in new[] { "System", "Light", "Dark" })
-        {
-            var item = new RadioMenuFlyoutItem
-            {
-                Text = theme == "System" ? "Use Windows setting" : theme,
-                IsChecked = theme == preferences.Theme
-            };
-            item.Click += async (_, _) =>
-            {
-                preferences = preferences with { Theme = theme };
-                ApplyTheme();
-                await SaveAsync();
-            };
-            menu.Items.Add(item);
-        }
-        menu.ShowAt(anchor);
+        preferences = preferences with { Theme = theme };
+        ApplyTheme();
+        return SaveAsync();
     }
 
     private void ApplyTheme()
     {
-        if (controlsTheme)
-            root.RequestedTheme = preferences.Theme switch
-            {
-                "Light" => ElementTheme.Light,
-                "Dark" => ElementTheme.Dark,
-                _ => ElementTheme.Default
-            };
+        root.RequestedTheme = preferences.Theme switch
+        {
+            "Light" => ElementTheme.Light,
+            "Dark" => ElementTheme.Dark,
+            _ => ElementTheme.Default
+        };
+        markTheme(preferences.Theme);
     }
 
     private async Task SaveAsync()

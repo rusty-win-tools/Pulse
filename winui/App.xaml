@@ -6,36 +6,158 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
-            </ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Default">
-                    <SolidColorBrush x:Key="PreviewAccent" Color="#60E6C4" />
-                    <SolidColorBrush x:Key="PreviewTint" Color="#2460E6C4" />
+                    <Color x:Key="PulseAccent">#56E0C3</Color>
+                    <Color x:Key="PulseControl">#25303A</Color>
+                    <Color x:Key="PulseOutline">#3A4753</Color>
+                    <Color x:Key="PulseSelected">#183C39</Color>
+                    <SolidColorBrush x:Key="CanvasBrush" Color="#101419" />
+                    <SolidColorBrush x:Key="PanelBrush" Color="#191F26" />
+                    <SolidColorBrush x:Key="RaisedBrush" Color="#222B34" />
+                    <SolidColorBrush x:Key="EdgeBrush" Color="#2D3741" />
+                    <SolidColorBrush x:Key="InkBrush" Color="#F2F6FA" />
+                    <SolidColorBrush x:Key="MutedBrush" Color="#A7B6C4" />
+                    <SolidColorBrush x:Key="MintBrush" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="RamBrush" Color="#B6A1FF" />
+                    <SolidColorBrush x:Key="SelectionBrush" Color="{StaticResource PulseSelected}" />
+                    <SolidColorBrush x:Key="SelectionEdgeBrush" Color="#285953" />
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="ButtonBackground" Color="{StaticResource PulseControl}" />
+                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="{StaticResource PulseOutline}" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#313E49" />
+                    <SolidColorBrush x:Key="TextControlBackground" Color="#11181E" />
+                    <SolidColorBrush x:Key="TextControlBorderBrush" Color="{StaticResource PulseOutline}" />
+                    <SolidColorBrush x:Key="ComboBoxBackground" Color="{StaticResource PulseControl}" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="{StaticResource PulseOutline}" />
+                    <SolidColorBrush x:Key="ToggleButtonBackground" Color="{StaticResource PulseControl}" />
+                    <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="{StaticResource PulseOutline}" />
+                    <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="{StaticResource PulseSelected}" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#20504A" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="PreviewAccent" Color="#006C5B" />
-                    <SolidColorBrush x:Key="PreviewTint" Color="#1B006C5B" />
+                    <Color x:Key="PulseAccent">#007363</Color>
+                    <Color x:Key="PulseControl">#FFFFFF</Color>
+                    <Color x:Key="PulseOutline">#CED9E2</Color>
+                    <Color x:Key="PulseSelected">#DDF4EF</Color>
+                    <SolidColorBrush x:Key="CanvasBrush" Color="#F3F6F8" />
+                    <SolidColorBrush x:Key="PanelBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="RaisedBrush" Color="#F2F5F8" />
+                    <SolidColorBrush x:Key="EdgeBrush" Color="#DDE4EA" />
+                    <SolidColorBrush x:Key="InkBrush" Color="#152332" />
+                    <SolidColorBrush x:Key="MutedBrush" Color="#516478" />
+                    <SolidColorBrush x:Key="MintBrush" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="RamBrush" Color="#7047BC" />
+                    <SolidColorBrush x:Key="SelectionBrush" Color="{StaticResource PulseSelected}" />
+                    <SolidColorBrush x:Key="SelectionEdgeBrush" Color="#B0E3D8" />
+                    <SolidColorBrush x:Key="AccentFillColorDefaultBrush" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="AccentTextFillColorPrimaryBrush" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="ButtonBackground" Color="{StaticResource PulseControl}" />
+                    <SolidColorBrush x:Key="ButtonBorderBrush" Color="{StaticResource PulseOutline}" />
+                    <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#EDF3F6" />
+                    <SolidColorBrush x:Key="TextControlBackground" Color="#F7F9FB" />
+                    <SolidColorBrush x:Key="TextControlBorderBrush" Color="{StaticResource PulseOutline}" />
+                    <SolidColorBrush x:Key="ComboBoxBackground" Color="{StaticResource PulseControl}" />
+                    <SolidColorBrush x:Key="ComboBoxBorderBrush" Color="{StaticResource PulseOutline}" />
+                    <SolidColorBrush x:Key="ToggleButtonBackground" Color="{StaticResource PulseControl}" />
+                    <SolidColorBrush x:Key="ToggleButtonBorderBrush" Color="{StaticResource PulseOutline}" />
+                    <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="AccentButtonBackground" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundFillChecked" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="CheckBoxCheckBackgroundStrokeChecked" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="{StaticResource PulseAccent}" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="{StaticResource PulseSelected}" />
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#CDEFE7" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
-                    <SolidColorBrush x:Key="PreviewAccent" Color="{ThemeResource SystemColorWindowTextColor}" />
-                    <SolidColorBrush x:Key="PreviewTint" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="CanvasBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="PanelBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="RaisedBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="EdgeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="InkBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="MutedBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="MintBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="RamBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="SelectionBrush" Color="{ThemeResource SystemColorHighlightColor}" />
+                    <SolidColorBrush x:Key="SelectionEdgeBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+                </ResourceDictionary>
+            </ResourceDictionary.MergedDictionaries>
+            <CornerRadius x:Key="ControlCornerRadius">7</CornerRadius>
+            <CornerRadius x:Key="PanelRadius">10</CornerRadius>
             <Style x:Key="Card" TargetType="Border">
-                <Setter Property="CornerRadius" Value="12" />
-                <Setter Property="Padding" Value="20,16" />
+                <Setter Property="CornerRadius" Value="{StaticResource PanelRadius}" />
+                <Setter Property="Padding" Value="16,14" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
-                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="Background" Value="{ThemeResource PanelBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource EdgeBrush}" />
+            </Style>
+            <Style x:Key="Inset" TargetType="Border">
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="12,10" />
+                <Setter Property="Background" Value="{ThemeResource RaisedBrush}" />
             </Style>
             <Style x:Key="Caption" TargetType="TextBlock">
-                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
-                <Setter Property="FontSize" Value="13" />
+                <Setter Property="Foreground" Value="{ThemeResource MutedBrush}" />
+                <Setter Property="FontSize" Value="12" />
                 <Setter Property="TextTrimming" Value="CharacterEllipsis" />
             </Style>
             <Style x:Key="SectionTitle" TargetType="TextBlock">
-                <Setter Property="FontSize" Value="18" />
+                <Setter Property="Foreground" Value="{ThemeResource InkBrush}" />
+                <Setter Property="FontSize" Value="16" />
                 <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
+            <Style x:Key="ResultItem" TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Padding" Value="12,7,14,7" />
+                <Setter Property="Margin" Value="0,1" />
+            </Style>
+            <Style x:Key="RailButton" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="Foreground" Value="{ThemeResource InkBrush}" />
+                <Setter Property="Padding" Value="10,0" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="MinHeight" Value="36" />
+                <Setter Property="FontWeight" Value="Normal" />
+            </Style>
+            <Style x:Key="SelectedRailButton" TargetType="Button" BasedOn="{StaticResource RailButton}">
+                <Setter Property="Background" Value="{ThemeResource SelectionBrush}" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{ThemeResource MintBrush}" />
+            </Style>
+            <Style x:Key="RailLabel" TargetType="TextBlock" BasedOn="{StaticResource Caption}">
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Margin" Value="11,12,0,4" />
+            </Style>
+            <Style x:Key="Segment" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
+                <Setter Property="Padding" Value="11,4" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{ThemeResource MutedBrush}" />
+            </Style>
+            <Style x:Key="ActiveSegment" TargetType="Button" BasedOn="{StaticResource Segment}">
+                <Setter Property="Background" Value="{ThemeResource SelectionBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource MintBrush}" />
+            </Style>
+            <Style x:Key="SegmentTrack" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource PanelBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource EdgeBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="3" />
+                <Setter Property="CornerRadius" Value="9" />
                 <Setter Property="VerticalAlignment" Value="Center" />
             </Style>
         </ResourceDictionary>
