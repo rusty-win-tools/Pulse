@@ -61,7 +61,7 @@ fn acquire(dir: &Path) -> Result<File> {
         .open(dir.join("history.lock"))?;
     guard
         .try_lock()
-        .context("Close other Pulse preview windows before changing history")?;
+        .context("Close other Pulse windows before changing history")?;
     Ok(guard)
 }
 
@@ -134,7 +134,7 @@ impl Archive {
             let guard = acquire(dir)?;
             ensure!(
                 !dir.join(ENABLED).try_exists()?,
-                "Pulse history changed; reopen the preview"
+                "Pulse history changed; reopen Pulse"
             );
             self.rewrite(dir, history, activity)?;
             File::create_new(dir.join(ENABLED))?;

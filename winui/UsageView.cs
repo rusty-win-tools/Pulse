@@ -39,7 +39,15 @@ public sealed partial class MainWindow
     {
         var plans = new ListView();
         var detail = PulsePanel();
-        var totals = Note("");
+        var totals = PulsePanel(Hint("Reading local usage..."));
+        var inspector = Inspector("Local subscriptions", plans, detail);
+        var commands = Actions();
+        var start = new Border();
+        var actions = new Border();
+        var toolbar = Toolbar(Between(actions, Hint("Local only   •   No account sign-in")));
+        var empty = EmptyState("\uE8EF", "Track your AI subscriptions",
+            "Add a plan and its monthly allowance, or drop a JSON file to review daily totals. Usage stays on this PC.", start);
+        empty.Visibility = Visibility.Collapsed;
         JsonElement[] rows = [];
         string today = "";
         DateOnly? lastRead = null;
@@ -48,13 +56,23 @@ public sealed partial class MainWindow
             today = data.GetProperty("today").ToString();
             lastRead = DateOnly.ParseExact(today, "yyyy-MM-dd", CultureInfo.InvariantCulture);
             rows = data.GetProperty("plans").EnumerateArray().ToArray();
-            var lines = data.GetProperty("totals").EnumerateArray().Select(x => x.ToString()).ToArray();
-            totals.Text = lines.Length > 0 ? $"Fixed fees {data.GetProperty("fees")} / month   •   Totals include only plans reporting this cycle\n" + string.Join("\n", lines)
-                : "Add a subscription, then enter daily totals or import a usage file.";
+            var lines = data.GetProperty("totals").EnumerateArray().Select(x => Hint(x.ToString())).ToArray();
+            totals.Children.Clear();
+            totals.Children.Add(Card(Row(Stat("Fixed fees / month", data.GetProperty("fees").ToString(), Ink.Memory),
+                PulsePanel(lines), Hint("Reporting this cycle"))));
+            toolbar.Visibility = totals.Visibility = inspector.Visibility = ShowIf(rows.Length > 0);
+            empty.Visibility = ShowIf(rows.Length == 0);
+            if (rows.Length == 0) { actions.Child = null; start.Child = commands; }
+            else { start.Child = null; actions.Child = commands; }
             plans.Items.Clear();
             detail.Children.Clear();
             foreach (var p in rows)
-                plans.Items.Add($"{p.GetProperty("name")}\n{p.GetProperty("spent")} used  •  {p.GetProperty("remaining")} left  •  {p.GetProperty("unit")}");
+            {
+                string name = p.GetProperty("name").ToString();
+                var amount = $"{p.GetProperty("spent")} used   •   {p.GetProperty("remaining")} left   •   {p.GetProperty("unit")}";
+                var percent = Reading(p.GetProperty("percent"));
+                plans.Items.Add(new ResultEntry(name, amount, ValueText(percent, "%"), percent >= 100 ? Ink.Alert : Ink.Memory));
+            }
             if (rows.Length > 0) plans.SelectedIndex = Math.Max(0, Array.FindIndex(rows, p => p.GetProperty("name").ToString() == selected));
         }
         Task Refresh() => PulseAction(async () =>
@@ -117,7 +135,7 @@ public sealed partial class MainWindow
         {
             string action = remove ? "Remove subscription" : "Clear all usage";
             var records = rows.First(r => r.GetProperty("name").ToString() == original).GetProperty("records");
-            if (!await ConfirmAsync($"{action}?", $"{original}\nThis permanently deletes {(remove ? "this subscription and " : "")}{records} saved days in this preview. No provider account is changed.", action)) return;
+            if (!await ConfirmAsync($"{action}?", $"{original}\nThis permanently deletes {(remove ? "this subscription and " : "")}{records} saved days in Pulse. No provider account is changed.", action)) return;
             Populate(await CallAsync(new { op = "usage", action = remove ? "remove" : "clear", original, confirmed = true }), original);
         });
         plans.SelectionChanged += (_, _) =>
@@ -129,24 +147,33 @@ public sealed partial class MainWindow
             detail.Children.Add(Heading(name));
             var updated = p.GetProperty("updated");
             var age = Reading(p.GetProperty("age"));
-            detail.Children.Add(Note($"Cycle {p.GetProperty("start")}   →   Reset {p.GetProperty("reset")}\n" +
-                $"{p.GetProperty("spent")} used of {p.GetProperty("allowance")} {p.GetProperty("unit")}   •   Overage {p.GetProperty("overage")}\n" +
-                $"Fixed fee ${p.GetProperty("fee")} / month\nLatest day: {p.GetProperty("latest").GetString() ?? "N/A"}" +
-                (age.HasValue ? $"   •   {age:N0} days old" : "") + $"\nSaved: {(Reading(updated) is null ? "N/A" : Stamp(updated))}"));
+            detail.Children.Add(Figure($"{p.GetProperty("spent")} / {p.GetProperty("allowance")} {p.GetProperty("unit")}", 22, Ink.Memory));
+            detail.Children.Add(Inset(Facts([
+                ("Cycle start", p.GetProperty("start").ToString()), ("Next reset", p.GetProperty("reset").ToString()),
+                ("Overage", p.GetProperty("overage").ToString()), ("Monthly fee", $"${p.GetProperty("fee")}"),
+                ("Latest day", (p.GetProperty("latest").GetString() ?? "N/A") + (age.HasValue ? $"   •   {age:N0} days old" : "")),
+                ("Saved", Stamp(updated))
+            ])));
             if (Reading(p.GetProperty("percent")) is double percent)
             {
-                detail.Children.Add(Meter("Monthly allowance used", percent));
-                detail.Children.Add(Note($"{percent:N1}% of allowance used"));
+                detail.Children.Add(Meter("Monthly allowance used", percent, percent >= 100 ? Ink.Alert : Ink.Memory));
+                detail.Children.Add(Hint($"{percent:N1}% of allowance used"));
             }
             else detail.Children.Add(Note("No daily totals recorded in this cycle."));
             var last = p.GetProperty("days").EnumerateArray().FirstOrDefault(d => d[0].ToString() == today);
-            detail.Children.Add(ActionButton("Record daily total", () => Entry(p, today, last.ValueKind == JsonValueKind.Array ? last[1].ToString() : ""), true));
-            detail.Children.Add(ActionButton("Edit subscription", () => Configure(p)));
-            detail.Children.Add(ActionButton("Clear all usage", () => Delete(name, false)));
-            detail.Children.Add(ActionButton("Remove subscription", () => Delete(name, true)));
+            detail.Children.Add(ResponsivePair(ActionButton("Record daily total",
+                () => Entry(p, today, last.ValueKind == JsonValueKind.Array ? last[1].ToString() : ""), true),
+                ActionButton("Edit plan", () => Configure(p)), 254));
+            detail.Children.Add(ResponsivePair(ActionButton("Clear usage", () => Delete(name, false)),
+                ActionButton("Remove plan", () => Delete(name, true)), 254));
             detail.Children.Add(Heading("Recent entries • select to correct"));
             foreach (var day in p.GetProperty("days").EnumerateArray())
-                detail.Children.Add(ActionButton($"{day[0]}     {day[1]}", () => Entry(p, day[0].ToString(), day[1].ToString())));
+            {
+                var button = ActionButton($"{day[0]}: {day[1]}", () => Entry(p, day[0].ToString(), day[1].ToString()));
+                button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                button.Content = Row(Hint(day[0].ToString()), new Grid(), Figure(day[1].ToString(), 14));
+                detail.Children.Add(button);
+            }
         };
         Task Review(string[] inputs) => PulseAction(async () =>
         {
@@ -167,8 +194,8 @@ public sealed partial class MainWindow
                 return;
             }
             Populate(await CallAsync(new { op = "usage", action = "apply", confirmed = true }));
-            GoTo(7);
-            Notify("Daily usage saved in the Pulse preview profile.", InfoBarSeverity.Success);
+            GoTo(PageId.Usage);
+            Notify("Daily usage saved in your local Pulse profile.", InfoBarSeverity.Success);
         });
         async Task Import()
         {
@@ -178,9 +205,15 @@ public sealed partial class MainWindow
         var add = ActionButton("Add subscription", () => Configure(), true);
         add.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = VirtualKey.N, Modifiers = VirtualKeyModifiers.Control });
         import.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = VirtualKey.O, Modifiers = VirtualKeyModifiers.Control });
-        var tools = PulsePanel(Across(add, import, ActionButton("Refresh", Refresh)),
-            Note("Stored only in this preview. Do not enter credentials. Drop one UTF-8 JSON file (≤1 MiB) with an array of daily totals: subscription, date and used."), totals);
-        var content = WithTools(tools, Inspector("Local subscriptions", plans, detail));
+        ToolTipService.SetToolTip(import, "UTF-8 JSON up to 1 MiB. Each record contains subscription, date and used. Do not include credentials.");
+        var refresh = IconButton("\uE72C", "Refresh");
+        BindAction(refresh, Refresh);
+        commands.Children.Add(add);
+        commands.Children.Add(import);
+        commands.Children.Add(refresh);
+        actions.Child = commands;
+        var tools = PulsePanel(toolbar, totals);
+        var content = WithTools(tools, new Grid { Children = { inspector, empty } });
         content.AllowDrop = true;
         content.DragOver += (_, args) =>
         {

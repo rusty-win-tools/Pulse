@@ -13,9 +13,6 @@ namespace RustyPreview;
 
 public sealed partial class MainWindow : Window
 {
-    private sealed record PreviewPage(NavigationViewItem Item, FrameworkElement Body, Func<Task>? OnShow, UIElement? Actions);
-
-    private readonly List<PreviewPage> hostPages = [];
     private readonly PreviewClient bridge = new();
     private readonly WorksetsDialog worksets = new();
     private readonly WindowAppearance hostAppearance;
@@ -23,17 +20,20 @@ public sealed partial class MainWindow : Window
     private bool hostReceivingInputs;
     private Func<Task<bool>>? CanClosePreviewAsync { get; set; }
     private Func<string[], Task>? ReceivePathsAsync { get; set; }
-    private int hostIndex = -1;
     private nint Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(this);
 
     public MainWindow()
     {
         InitializeComponent();
-        hostAppearance = new(Root, Navigation, bridge.ReadAsync<WindowPreferences>,
-            message => Notify(message, InfoBarSeverity.Warning), HostTheme.Visibility == Visibility.Visible);
+        hostAppearance = new(Root, FitRail, MarkTheme, bridge.ReadAsync<WindowPreferences>,
+            message => Notify(message, InfoBarSeverity.Warning));
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleDrag);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "App.ico"));
+        contrast = Microsoft.UI.System.ThemeSettings.CreateForWindowId(AppWindow.Id);
+        Root.ActualThemeChanged += (_, _) => ApplyColors();
+        contrast.Changed += ContrastChanged;
+        ApplyColors();
         AppWindow.Closing += HostClosing;
     }
 
@@ -42,8 +42,8 @@ public sealed partial class MainWindow : Window
         Root.Loaded -= HostLoaded;
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         double scale = Root.XamlRoot.RasterizationScale;
-        int width = Math.Min((int)(1180 * scale), area.Width - 32);
-        int height = Math.Min((int)(790 * scale), area.Height - 32);
+        int width = Math.Min((int)(1280 * scale), area.Width - 32);
+        int height = Math.Min((int)(860 * scale), area.Height - 32);
         AppWindow.MoveAndResize(new RectInt32(area.X + (area.Width - width) / 2,
             area.Y + (area.Height - height) / 2, width, height));
         if (AppWindow.Presenter is OverlappedPresenter presenter)
@@ -52,6 +52,8 @@ public sealed partial class MainWindow : Window
             presenter.PreferredMinimumHeight = Math.Min(height, (int)(540 * scale));
         }
         BuildPages();
+        BuildNavigation();
+        hostAppearance.Fit(hostNarrow);
         if (ReceivePathsAsync != null)
         {
             worksets.PickInputs = PickWorksetInputsAsync;
@@ -59,7 +61,7 @@ public sealed partial class MainWindow : Window
         }
         AddAccelerator(VirtualKey.B, VirtualKeyModifiers.Control, TogglePane);
         AddAccelerator(VirtualKey.J, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, ShowWorksets);
-        GoTo(0);
+        GoTo(PageId.Overview);
         var inputs = Environment.GetCommandLineArgs().Skip(1).ToArray();
         if (inputs.Length > 0) OfferInputs(inputs[0] == "--handoff" ? inputs[1..] : inputs);
         await GuardAsync(hostAppearance.RestoreAsync);
@@ -157,11 +159,12 @@ public sealed partial class MainWindow : Window
 
     private void HostResized(object sender, SizeChangedEventArgs args)
     {
-        bool narrow = args.NewSize.Width < 978;
-        if (Navigation == null || hostNarrow == narrow) return;
+        if (args.NewSize.Height != args.PreviousSize.Height && routes.Count > 0) FitRailHeight();
+        bool narrow = args.NewSize.Width < 1000;
+        if (hostAppearance == null || hostNarrow == narrow) return;
         hostNarrow = narrow;
         hostAppearance.Fit(narrow);
-        PageArea.Margin = narrow ? new(18, 16, 18, 16) : new(28, 22, 28, 22);
+        PageArea.Margin = narrow ? new(14, 0, 14, 12) : new(20, 0, 20, 16);
     }
 
     private async void TogglePane() => await hostAppearance.TogglePaneAsync();
@@ -179,43 +182,9 @@ public sealed partial class MainWindow : Window
         Root.KeyboardAccelerators.Add(shortcut);
     }
 
-    private void AddPage(string title, string glyph, FrameworkElement content, Func<Task>? onShow = null,
-        UIElement? commands = null)
-    {
-        int index = hostPages.Count;
-        var item = new NavigationViewItem { Content = title, Icon = new FontIcon { Glyph = glyph }, Tag = index };
-        Navigation.MenuItems.Add(item);
-        content.Visibility = Visibility.Collapsed;
-        PageSurface.Children.Add(content);
-        hostPages.Add(new(item, content, onShow, commands));
-        if (index < 9) AddAccelerator(VirtualKey.Number1 + index, VirtualKeyModifiers.Control, () => GoTo(index));
-    }
-
-    private void HostInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
-    {
-        if (args.InvokedItemContainer is not NavigationViewItem target || hostDialog || hostClosing || hostCheckingClose) return;
-        if (target.Tag is int index) GoTo(index);
-        else if (target == HostTheme) hostAppearance.ShowMenu(target);
-        else ShowWorksets();
-    }
-
-    private async void GoTo(int index)
-    {
-        if (hostClosing || index < 0 || index >= hostPages.Count) return;
-        var next = hostPages[index];
-        if (hostIndex >= 0) hostPages[hostIndex].Body.Visibility = Visibility.Collapsed;
-        hostIndex = index;
-        Navigation.SelectedItem = next.Item;
-        PageHeading.Text = (string)next.Item.Content;
-        HeaderActions.Content = next.Actions;
-        next.Body.Visibility = Visibility.Visible;
-        HostMessage.IsOpen = false;
-        if (next.OnShow != null) await GuardAsync(next.OnShow);
-    }
-
     private async void ShowWorksets()
     {
-        if (hostClosing || hostCheckingClose || hostDialog || hostReceivingInputs || hostIndex < 0) return;
+        if (hostClosing || hostCheckingClose || hostDialog || hostReceivingInputs || activePage is null) return;
         hostDialog = true;
         int? destination = null;
         worksets.RequestedInputs = null;
@@ -223,7 +192,8 @@ public sealed partial class MainWindow : Window
         {
             await GuardAsync(async () =>
             {
-                await worksets.PrepareAsync(bridge, hostPages.Select(p => p.Item).ToArray(), hostIndex);
+                await worksets.PrepareAsync(bridge, routes.Select(p => (p.Title, p.Glyph, p.Shortcut)).ToArray(),
+                    routes.IndexOf(activePage));
                 if (hostClosing) return;
                 worksets.XamlRoot = Root.XamlRoot;
                 worksets.RequestedTheme = Root.RequestedTheme;
@@ -232,7 +202,7 @@ public sealed partial class MainWindow : Window
             });
         }
         finally { hostDialog = false; }
-        if (destination is int page) GoTo(page);
+        if (destination is int page) GoTo(routes[page].Id);
         else if (worksets.RequestedInputs is { } paths) await GuardAsync(() => ReviewInputsAsync(paths));
     }
 
@@ -299,13 +269,18 @@ public sealed partial class MainWindow : Window
     {
         var button = new Button { Content = text };
         if (primary) button.Style = StyleFor("AccentButtonStyle");
+        BindAction(button, action);
+        return button;
+    }
+
+    private void BindAction(Button button, Func<Task> action)
+    {
         button.Click += async (_, _) =>
         {
             button.IsEnabled = false;
             try { await GuardAsync(action); }
             finally { button.IsEnabled = true; }
         };
-        return button;
     }
 
     internal static Visibility ShowIf(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
@@ -313,11 +288,7 @@ public sealed partial class MainWindow : Window
     internal static Border Card(UIElement child) => new() { Style = StyleFor("Card"), Child = child };
     internal static TextBlock Caption(string text) => new() { Text = text, Style = StyleFor("Caption") };
     internal static TextBlock Heading(string text) => new() { Text = text, Style = StyleFor("SectionTitle") };
-    internal static TextBlock Label(string text) => new()
-    {
-        Text = text, FontSize = 16, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-        TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center
-    };
+    internal static TextBlock Label(string text) => Heading(text);
 
     internal static Button IconButton(string glyph, string name)
     {
@@ -366,6 +337,7 @@ public sealed partial class MainWindow : Window
             if (!canClose) return;
         }
         hostClosing = true;
+        contrast.Changed -= ContrastChanged;
         Root.IsHitTestVisible = false;
         await Task.Yield();
         OnPreviewClosed();

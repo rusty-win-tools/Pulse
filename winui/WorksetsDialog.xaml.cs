@@ -10,6 +10,7 @@ public sealed partial class WorksetsDialog : ContentDialog
     private PreviewClient? client;
     private string[] pages = [];
     private string[] pageIcons = [];
+    private string[] shortcuts = [];
     private Workset[] saved = [];
     private string[][] guide = [];
     private readonly List<string> steps = [];
@@ -30,7 +31,7 @@ public sealed partial class WorksetsDialog : ContentDialog
         Opened += (_, _) => FocusInput();
     }
 
-    internal async Task PrepareAsync(PreviewClient engine, NavigationViewItem[] navigation, int page)
+    internal async Task PrepareAsync(PreviewClient engine, (string Title, string Glyph, int Shortcut)[] navigation, int page)
     {
         client = engine;
         Destination = null;
@@ -38,8 +39,9 @@ public sealed partial class WorksetsDialog : ContentDialog
         Message.IsOpen = false;
         if (pages.Length == 0)
         {
-            pages = navigation.Select(item => (string)item.Content).ToArray();
-            pageIcons = navigation.Select(item => ((FontIcon)item.Icon).Glyph).ToArray();
+            pages = navigation.Select(item => item.Title).ToArray();
+            pageIcons = navigation.Select(item => item.Glyph).ToArray();
+            shortcuts = navigation.Select(item => item.Shortcut == 0 ? "" : $"Ctrl+{item.Shortcut}").ToArray();
             var menu = new MenuFlyout();
             foreach (string name in pages)
             {
@@ -138,7 +140,8 @@ public sealed partial class WorksetsDialog : ContentDialog
                     Header("Pages");
                 }
                 var icon = new FontIcon { Glyph = pageIcons[i], FontSize = 17, Width = 24 };
-                var shortcut = Caption(i < 9 ? (i == current ? "Current   ·   " : "") + $"Ctrl+{i + 1}" : i == current ? "Current" : "");
+                var shortcut = Caption(i == current && shortcuts[i] == "" ? "Current" :
+                    (i == current ? "Current   ·   " : "") + shortcuts[i]);
                 shortcut.VerticalAlignment = VerticalAlignment.Center;
                 var row = Link(Row(icon, Label(pages[i]), shortcut));
                 AutomationProperties.SetName(row, pages[i]);
@@ -255,7 +258,8 @@ public sealed partial class WorksetsDialog : ContentDialog
         for (int i = 0; i < steps.Count; i++)
         {
             int index = i;
-            int target = Array.IndexOf(pages, steps[i]);
+            // Worksets saved before the dashboard split use the old landing pages.
+            int target = Array.IndexOf(pages, steps[i] switch { "Hardware" => "CPU cores", "Windows" => "Users", _ => steps[i] });
             var open = Link(Label($"{i + 1}.   {steps[i]}"));
             open.IsEnabled = target >= 0;
             if (i == cursor) open.Style = StyleFor("AccentButtonStyle");

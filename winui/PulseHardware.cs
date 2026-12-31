@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using System.Text.Json;
 
@@ -6,51 +7,64 @@ namespace RustyPreview;
 
 public sealed partial class MainWindow
 {
-    private static void Tile(StackPanel cards, string title, string text) =>
-        cards.Children.Add(Card(PulsePanel(Heading(title), Note(text))));
-
-    private static void PairedRates(StackPanel cards, JsonElement hw, string key, int start, string first, string second)
+    private static Grid RatePair(JsonElement hw, string key, int start, string first, string second,
+        double height, bool separate = false, bool stacked = false)
     {
         var a = Series(hw, key, start);
         var b = Series(hw, key, start + 1);
         double peak = a.Concat(b).Max() ?? 0;
-        cards.Children.Add(Across(Card(Trace(first, a, "rate", peak)), Card(Trace(second, b, "rate", peak))));
+        FrameworkElement Surface(FrameworkElement plot) => separate ? Card(plot) : plot;
+        var inbound = Surface(Trace(first, a, "rate", peak, height: height, color: key == "network" ? Ink.Network : Ink.Disk));
+        var outbound = Surface(Trace(second, b, "rate", peak, height: height, color: Ink.Gpu));
+        return stacked ? StackedPair(inbound, outbound) : Across(inbound, outbound);
     }
 
     private void InventoryDetails(StackPanel cards, string title, params string[] groups)
     {
         var records = ProviderRows("inventory").Where(r => groups.Contains(r.GetProperty("state").ToString())).ToArray();
         if (records.Length == 0) return;
-        var body = PulsePanel(Heading(title));
-        foreach (var item in records) body.Children.Add(Note($"{item.GetProperty("name")}   •   {item.GetProperty("body")}"));
-        cards.Children.Add(Card(body));
+        var panel = PulsePanel(Heading(title));
+        var facts = records.Where(r => !r.TryGetProperty("fields", out _))
+            .Select(r => (r.GetProperty("name").ToString(), r.GetProperty("body").ToString())).ToArray();
+        if (facts.Length > 0) panel.Children.Add(Metrics(facts, 4, 190));
+        foreach (var group in records.Where(r => r.TryGetProperty("fields", out _)).GroupBy(r => r.GetProperty("state").ToString()))
+        {
+            string label = group.Key switch { "Memory" => "Slot", "Network" => "Interface", _ => group.Key };
+            panel.Children.Add(PropertyTable(label, group.ToArray()));
+        }
+        cards.Children.Add(Card(panel));
     }
 
     private (FrameworkElement content, Action<JsonElement> update, Action<int, string?> select, Func<Task> tick) BuildDevices()
     {
-        var section = Choices("Resource", "Processor", "Memory", "Storage", "Graphics", "Network", "Power");
-        var target = Choices("Device");
-        var mode = Choices("View");
+        int section = -1;
+        var target = new ComboBox { Width = 185, Visibility = Visibility.Collapsed };
         var volumes = new CheckBox { Content = "Read local volumes" };
         var addresses = new CheckBox { Content = "Show IP addresses" };
-        var at = Note("");
-        var cards = PulsePanel(Note("Waiting for a sample…"));
-        var scroll = new ScrollViewer { Content = cards };
+        var inactive = new CheckBox { Content = "Include inactive" };
+        var at = Caption("");
+        at.VerticalAlignment = VerticalAlignment.Center;
+        var context = Hint("Waiting for a sample…");
+        var cards = PulsePanel(Hint("Waiting for a sample…"));
+        var details = PulsePanel();
+        var footer = PulsePanel();
+        var scroll = new ScrollViewer { Content = DashboardColumns(cards, details, footer) };
         JsonElement latest = default;
         JsonElement[] mounted = [];
         DateTime lastVolumes = DateTime.MinValue;
         (string key, string name)[] targets = [];
         int previous = -1;
-        bool drawing = false, refreshingVolumes = false;
+        bool drawing = false, refreshingVolumes = false, allEngines = false;
         string? engine = null;
-        var job = Note("");
+        int clientPage = 0;
+        var job = Hint("");
         var off = ActionButton("Turn off", ReleaseJob);
         var choose = ActionButton("Choose process", () =>
         {
             _openProcesses?.Invoke("", null, null, null);
             return Task.CompletedTask;
         });
-        var power = Row(choose, job, off);
+        var power = Card(StatusRow(choose, job, off));
         _updatePowerPanel = name =>
         {
             job.Text = name == null ? "Keep awake is off. Choose an individual running job." :
@@ -61,7 +75,8 @@ public sealed partial class MainWindow
         CancellationTokenSource? waiting = null;
         var cancel = new Button { Content = "Stop waiting", Visibility = Visibility.Collapsed };
         cancel.Click += (_, _) => waiting?.Cancel();
-        var read = ActionButton("Read hardware inventory", () => PulseAction(async () =>
+        var read = new Button { Content = "Read hardware" };
+        BindAction(read, () => PulseAction(async () =>
         {
             using var stop = new CancellationTokenSource();
             waiting = stop;
@@ -84,12 +99,14 @@ public sealed partial class MainWindow
                 Show();
             }
         }));
+        AutomationProperties.SetName(read, "Read hardware inventory");
         ToolTipService.SetToolTip(read, "Use the local read-only Windows hardware query. Refreshes device information on all hardware pages.");
         ToolTipService.SetToolTip(volumes, "Read mounted local fixed volumes now and about every 15 seconds while viewing storage.");
         void SetTarget(string heading, (string key, string name)[] items)
         {
-            target.Header = heading;
-            target.Visibility = ShowIf(items.Length > 0);
+            AutomationProperties.SetName(target, heading);
+            ToolTipService.SetToolTip(target, heading);
+            target.Visibility = ShowIf(items.Length > 1);
             if (targets.SequenceEqual(items)) return;
             var key = target.SelectedIndex >= 0 && target.SelectedIndex < targets.Length ? targets[target.SelectedIndex].key : "";
             targets = items;
@@ -104,7 +121,7 @@ public sealed partial class MainWindow
         }
         void Show()
         {
-            int index = section.SelectedIndex;
+            int index = section;
             if (index < 0 || drawing) return;
             drawing = true;
             try
@@ -113,87 +130,92 @@ public sealed partial class MainWindow
                 {
                     previous = index;
                     engine = null;
+                    clientPage = 0;
                     SetTarget("", []);
-                    string[] kinds = index switch
-                    {
-                        0 => ["Total", "User time", "Kernel time"],
-                        2 => ["Performance", "Hardware"],
-                        3 => ["Highlights", "All engines"],
-                        4 => ["List", "Compare connected", "Compare all"],
-                        _ => []
-                    };
-                    mode.ItemsSource = kinds;
-                    mode.SelectedIndex = kinds.Length == 0 ? -1 : 0;
-                    mode.Visibility = ShowIf(kinds.Length != 0);
-                    addresses.Visibility = ShowIf(index == 4);
-                    addresses.IsChecked = false;
+                    allEngines = false;
                     volumes.Visibility = ShowIf(index == 2);
-                    power.Visibility = ShowIf(index == 5);
+                    inactive.Visibility = addresses.Visibility = ShowIf(index == 4);
+                    inactive.IsChecked = addresses.IsChecked = false;
                     scroll.ChangeView(null, 0, null);
                 }
                 if (latest.ValueKind != JsonValueKind.Object) return;
                 var sample = latest.GetProperty("sample");
                 var hw = latest.GetProperty("hardware");
                 var inventory = ProviderRows("inventory");
-                var info = _providers.TryGetValue("inventory", out var provider) ? $"Inventory at {provider.read:g}" : "Inventory not queried";
-                at.Text = $"{(_pulseTimer.IsEnabled ? "Live" : "Paused")}   •   {Stamp(sample.GetProperty("at"))}   •   {(waiting != null ? "Reading hardware…" : info)}";
+                bool scanned = _providers.TryGetValue("inventory", out var provider);
+                at.Text = waiting != null ? "Reading hardware…" : scanned ? $"Inventory at {provider.read:T}" : "";
+                at.Visibility = ShowIf(at.Text.Length > 0);
+                read.Content = scanned ? "Refresh hardware" : "Read hardware";
+                read.Visibility = ShowIf(waiting == null);
+                context.Visibility = ShowIf(index is 1 or 5);
                 cards.Children.Clear();
+                details.Children.Clear();
+                footer.Children.Clear();
+                footer.Visibility = ShowIf(index == 3);
+                bool split = scroll.ActualWidth >= DashboardSplit;
+                int limit = (int)Math.Clamp((scroll.ActualHeight - 350) / 34, 10, 32);
+                double chartHeight = Math.Clamp(scroll.ActualHeight * .115, 68, 164);
                 switch (index)
                 {
-                    case 0:
-                        SetTarget("Processor tiles", hw.GetProperty("physical_cores").GetArrayLength() > 0
-                            ? [("logical", "Logical processors"), ("physical_cores", "Physical cores")]
-                            : [("logical", "Logical processors")]);
-                        Processor(cards, hw, Selected(), Math.Max(0, mode.SelectedIndex));
-                        break;
                     case 1:
-                        Memory(cards, hw, sample);
+                        context.Text = $"{Bytes(hw.GetProperty("physical"))} total   •   {Bytes(hw.GetProperty("available"))} available";
+                        Memory(cards, hw, sample, chartHeight);
+                        InventoryDetails(details, "Memory hardware", "Memory", "Page file");
+                        details.Children.Add(LeaderCard("Largest working sets", latest, "ram",
+                            "Shared memory may count toward multiple working sets.", limit));
                         break;
                     case 2:
                         var disks = DiskKeys(hw, inventory);
                         SetTarget("Physical disk", [("", "All disks"), ..disks.Select(d => (d.id, $"Disk {d.key}"))]);
-                        Storage(cards, hw, disks, Selected(), mode.SelectedIndex == 1, Focus,
-                            volumes.IsChecked == true ? mounted : null, lastVolumes);
+                        Storage(cards, details, hw, disks, Selected(), Focus,
+                            volumes.IsChecked == true ? mounted : null, lastVolumes, chartHeight);
+                        var leaders = details.Children.Count == 0 || !split ? details : cards;
+                        leaders.Children.Add(LeaderCard("Process I/O", latest, "io", "Includes non-disk activity across all drives."));
                         break;
                     case 3:
                         var boards = hw.GetProperty("boards").EnumerateArray().ToArray();
+                        context.Visibility = ShowIf(boards.Length <= 1);
+                        context.Text = boards.Length == 0 ? "No graphics adapters reported" :
+                            $"{hw.GetProperty("engines").GetArrayLength()} engines   •   {boards[0].GetProperty("clients").GetArrayLength()} processes";
                         SetTarget("Adapter", [("", "All GPUs"), ..boards.Select((b, i) =>
                             (b.GetProperty("key").ToString(), $"GPU {i}   •   {b.GetProperty("name").GetString() ?? "Graphics adapter"}"))]);
-                        Graphics(cards, hw, boards, Selected(), mode.SelectedIndex == 1, engine, id =>
+                        target.Visibility = ShowIf(boards.Length > 1);
+                        Graphics(cards, details, footer, hw, boards, Selected(), engine, id =>
                         {
                             engine = engine == id ? null : id;
+                            clientPage = 0;
                             Show();
-                        });
+                        }, clientPage, page => { clientPage = page; Show(); }, allEngines,
+                            () => { allEngines = !allEngines; Show(); }, chartHeight,
+                            scroll.ActualWidth >= 1920 && scroll.ActualHeight >= 1100);
+                        if (Selected().Length == 0 && boards.Length != 1)
+                            details.Children.Add(LeaderCard("GPU leaders across adapters", latest, "gpu",
+                                boards.Length > 1 ? "Choose a GPU to inspect its processes and memory use." : null));
                         break;
                     case 4:
                         var adapters = hw.GetProperty("adapters").EnumerateArray().ToArray();
                         SetTarget("Interface", [("", "All interfaces"), ..adapters.Select(a =>
                             (a.GetProperty("id").ToString(), a.GetProperty("name").ToString()))]);
-                        Network(cards, hw, adapters, Selected(), mode.SelectedIndex, addresses.IsChecked == true, Focus);
+                        Network(cards, details, hw, adapters, Selected(), inactive.IsChecked == true,
+                            addresses.IsChecked == true, Focus, split ? Math.Clamp(scroll.ActualHeight * .17, 96, 248) : chartHeight, split);
+                        InventoryDetails(split ? cards : details, "Network adapters at last scan", "Network");
                         break;
                     case 5:
-                        Power(cards, hw);
+                        context.Text = "Power sources and component readings";
+                        cards.Children.Add(power);
+                        Power(cards, details, hw, chartHeight);
+                        details.Children.Add(LeaderCard("Sustained CPU demand", latest, "avg_cpu",
+                            "Averages cover up to 60 observations. CPU activity is not a power measurement.", Math.Clamp(limit - 5, 10, 25)));
                         break;
                 }
-                if (cards.Children.Count == 0) cards.Children.Add(Note("Windows did not return readings for this resource."));
-                if (index != 4)
-                {
-                    var (metric, heading) = index switch
-                    {
-                        0 => ("cpu", "CPU leaders"),
-                        1 => ("ram", "Largest working sets"),
-                        2 => ("io", "Process I/O • includes non-disk activity"),
-                        3 => ("gpu", "GPU leaders across adapters"),
-                        _ => ("avg_cpu", "Sustained CPU demand • not watts")
-                    };
-                    cards.Children.Add(Card(PulsePanel(Heading(heading), ProcessLeaders(latest, metric, index == 5 ? 10 : 8))));
-                }
+                if (cards.Children.Count == 0)
+                    cards.Children.Add(EmptyState("\uE9D9", "No readings available", "Windows did not return readings for this resource."));
             }
             finally { drawing = false; }
         }
         async Task RefreshVolumes()
         {
-            if (refreshingVolumes || volumes.IsChecked != true || section.SelectedIndex != 2 ||
+            if (refreshingVolumes || volumes.IsChecked != true || section != 2 ||
                 DateTime.Now - lastVolumes < TimeSpan.FromSeconds(15)) return;
             refreshingVolumes = true;
             try
@@ -220,148 +242,136 @@ public sealed partial class MainWindow
             await GuardAsync(RefreshVolumes);
         };
         addresses.Click += (_, _) => Show();
-        section.SelectionChanged += (_, _) => Show();
+        inactive.Click += (_, _) => Show();
         target.SelectionChanged += (_, _) =>
         {
             if (drawing) return;
             engine = null;
+            clientPage = 0;
+            scroll.ChangeView(null, 0, null, true);
             Show();
         };
-        mode.SelectionChanged += (_, _) =>
-        {
-            if (drawing) return;
-            engine = null;
-            if (section.SelectedIndex == 4) target.SelectedIndex = 0;
-            Show();
-        };
-        Show();
-        var options = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        options.Children.Add(volumes);
-        options.Children.Add(addresses);
-        options.Children.Add(cancel);
-        var tools = PulsePanel(Across(section, target, mode), Row(read, at, options), power);
+        var tools = Toolbar(ResponsivePair(Actions(context, target, volumes, inactive, addresses), Actions(at, read, cancel), 820));
         void Select(int index, string? id)
         {
-            section.SelectedIndex = index;
+            section = index;
             engine = null;
-            if (index is 2 or 3 or 4 && targets.Length > 0) Focus(id ?? "");
             Show();
+            if (index is 2 or 3 or 4 && targets.Length > 0) Focus(id ?? "");
         }
+        bool BackToList()
+        {
+            if (engine != null) { engine = null; clientPage = 0; Show(); }
+            else if (Selected().Length > 0 && target.Visibility == Visibility.Visible) Focus("");
+            else return false;
+            scroll.ChangeView(null, 0, null, true);
+            return true;
+        }
+        backInDevice = BackToList;
+        scroll.SizeChanged += (_, _) => Show();
         scroll.KeyDown += (_, args) =>
         {
-            if (args.Key != Windows.System.VirtualKey.Escape) return;
-            if (engine != null) { engine = null; Show(); }
-            else if (section.SelectedIndex is 2 or 3 or 4 && targets.Length != 0) Focus("");
-            scroll.ChangeView(null, 0, null);
-            args.Handled = true;
+            if (args.Key == Windows.System.VirtualKey.Escape) args.Handled = BackToList();
         };
         return (WithTools(tools, scroll), data => { latest = data; Show(); }, Select, RefreshVolumes);
     }
 
-    private void Processor(StackPanel cards, JsonElement hw, string topology, int mode)
+    private static void Memory(StackPanel cards, JsonElement hw, JsonElement sample, double chartHeight)
     {
-        bool physical = topology == "physical_cores";
-        var rows = hw.GetProperty(physical ? "physical_cores" : "logical").EnumerateArray().ToArray();
-        cards.Children.Add(Heading(hw.GetProperty("processor").ToString()));
-        cards.Children.Add(Across(Card(Trace("CPU use", Series(hw, "cpu", 0))),
-            Card(PulsePanel(Heading("Processor"),
-                Note($"{Unit(hw.GetProperty("frequency"), " MHz")}   •   Utility {Unit(hw.GetProperty("utility"), "%")}\n" +
-                    $"User {Unit(hw.GetProperty("user"), "%")}   •   Kernel {Unit(_current.GetProperty("sample").GetProperty("kernel"), "%")}\n" +
-                    $"{_current.GetProperty("tasks").GetArrayLength()} processes   •   Up {SpanText(hw.GetProperty("uptime").GetDouble())}")))));
-        cards.Children.Add(Note($"{rows.Length} {(physical ? "physical cores • average of sibling threads" : "logical processors")}   •   Last 60 readings"));
-        if (mode > 0 && rows.All(r => Series(r.GetProperty("samples"), mode).LastOrDefault() == null))
-            cards.Children.Add(Note("Windows did not provide a complete per-processor breakdown. Choose Total."));
-        var tiles = rows.Select((r, i) =>
-        {
-            var values = Series(r.GetProperty("samples"), mode);
-            var panel = PulsePanel(Trace($"{(physical ? "Core" : "LP")} {i}", values, height: 38));
-            if (physical)
-            {
-                var threads = hw.GetProperty("logical");
-                var ids = r.GetProperty("ids").EnumerateArray().Select(p =>
-                {
-                    int id = p.GetInt32();
-                    if (id < 0 || id >= threads.GetArrayLength()) return $"LP {p}   N/A";
-                    var history = threads[id].GetProperty("samples");
-                    if (history.GetArrayLength() == 0) return $"LP {p}   N/A";
-                    return $"LP {p}   {Unit(history[history.GetArrayLength() - 1][mode], "%")}";
-                });
-                panel.Children.Add(Note(string.Join("   ", ids)));
-            }
-            return Card(panel);
-        });
-        foreach (var line in tiles.Chunk(3)) cards.Children.Add(Across(line));
-        Tile(cards, "Scheduler",
-            $"Runnable threads {Unit(hw.GetProperty("queue"), "")}   •   Interrupts {Unit(hw.GetProperty("interrupts"), "/s")}   •   Context switches {Unit(hw.GetProperty("switches"), "/s")}\n" +
-            $"Deferred calls {Unit(hw.GetProperty("dpc"), "%")}   •   Performance relative to nominal {Unit(hw.GetProperty("performance"), "%")}");
-        InventoryDetails(cards, "Processor and system", "Processor", "Hardware");
-    }
-
-    private void Memory(StackPanel cards, JsonElement hw, JsonElement sample)
-    {
-        cards.Children.Add(Across(Card(Trace("Physical memory", Series(hw, "memory", 0))),
-            Card(Trace("Commit load", Series(hw, "memory", 1)))));
+        cards.Children.Add(Across(Card(Trace("Physical memory", Series(hw, "memory", 0), height: chartHeight, color: Ink.Memory)),
+            Card(Trace("Commit load", Series(hw, "memory", 1), height: chartHeight, color: Ink.Gpu))));
         var physical = Reading(hw.GetProperty("physical"));
         var installed = Reading(hw.GetProperty("installed"));
         var standby = Reading(hw.GetProperty("standby"));
         var modified = Reading(hw.GetProperty("modified"));
         var free = Reading(hw.GetProperty("free"));
         var reserved = installed >= physical ? installed - physical : null;
-        var composition = PulsePanel(Heading("Memory composition"),
-            Note($"{Bytes(hw.GetProperty("available"))} available of {Size(physical)}   •   Installed {Size(installed)}   •   Hardware reserved {Size(reserved)}"));
+        var composition = PulsePanel(Row(Heading("Memory composition"), new Grid(),
+            Hint($"{Bytes(hw.GetProperty("available"))} available of {Size(physical)}")));
         var used = physical - standby - modified - free;
-        if (used >= 0)
+        var parts = new[] { ("In use", used >= 0 ? used : null), ("Modified", modified), ("Standby", standby), ("Free", free) };
+        var colors = new[] { Ink.Memory, Ink.Disk, Ink.Gpu, Ink.Cpu };
+        if (used >= 0 && physical > 0)
         {
-            var strip = new Grid { Height = 18, ColumnSpacing = 2 };
-            var parts = new[] { ("In use", used), ("Modified", modified), ("Standby", standby), ("Free", free) };
-            var brush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["PreviewAccent"];
+            var strip = new Grid { Height = 14, ColumnSpacing = 2 };
             foreach (var (name, amount) in parts)
             {
                 int i = strip.Children.Count;
                 strip.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(amount.GetValueOrDefault() / 1048576, GridUnitType.Star) });
-                var part = new Border { Background = brush, Opacity = 1 - i * .23 };
+                var part = new Border { Background = colors[i], CornerRadius = new CornerRadius(3) };
                 ToolTipService.SetToolTip(part, $"{name}: {Size(amount)}");
                 Grid.SetColumn(part, i);
                 strip.Children.Add(part);
             }
             composition.Children.Add(strip);
         }
-        else composition.Children.Add(Meter("Physical memory used", sample.GetProperty("memory").GetDouble()));
-        composition.Children.Add(Note($"In use {Size(used >= 0 ? used : null)}   •   Modified {Size(modified)}   •   Standby {Size(standby)}   •   Free {Size(free)}\n" +
-            $"Cached {Size(standby + modified)}   •   Paging file {Unit(hw.GetProperty("paging"), "%")}   •   Page faults {Unit(hw.GetProperty("faults"), "/s")}"));
+        else composition.Children.Add(Meter("Physical memory used", sample.GetProperty("memory").GetDouble(), Ink.Memory));
+        composition.Children.Add(Across(parts.Select((p, i) => Stat(p.Item1, Size(p.Item2), colors[i])).ToArray()));
         cards.Children.Add(Card(composition));
-        cards.Children.Add(Across(Card(Trace("Compressed", Series(hw, "memory", 2), "bytes")),
-            Card(Trace("Pages in", Series(hw, "memory", 3), "/s")), Card(Trace("Pages out", Series(hw, "memory", 4), "/s"))));
-        Tile(cards, "Memory allocation", string.Join("\n", hw.GetProperty("memory_stats").EnumerateArray().Select(p => $"{p[0]}   {p[1]}")));
-        InventoryDetails(cards, "Memory modules and page files at scan", "Memory", "Page file");
+        var stats = hw.GetProperty("memory_stats").EnumerateArray().Select(p => (name: p[0].ToString(), value: p[1].ToString())).ToLookup(p =>
+            p.name switch
+            {
+                "In use + modified" or "Available" or "Physical total" => "physical",
+                "Committed" or "Commit limit" or "Commit remaining" or "Peak commit" => "commit",
+                _ => "kernel"
+            });
+        cards.Children.Add(Heading("Memory allocation"));
+        cards.Children.Add(AdaptiveTiles([
+            Card(FactGroup("Physical memory", Ink.Memory, [
+                .. stats["physical"], ("Installed", Size(installed)), ("Hardware reserved", Size(reserved))])),
+            Card(FactGroup("Commit", Ink.Gpu, [
+                .. stats["commit"], ("Paging file", Unit(hw.GetProperty("paging"), "%"))])),
+            Card(FactGroup("System", Ink.Cpu, [
+                ("Cached", Size(standby + modified)), .. stats["kernel"], ("Page faults", Unit(hw.GetProperty("faults"), "/s"))]))
+        ], 280, 3));
+        cards.Children.Add(AdaptiveTiles([
+            Card(Trace("Compressed", Series(hw, "memory", 2), "bytes", color: Ink.Memory)),
+            Card(Trace("Pages in", Series(hw, "memory", 3), "/s", color: Ink.Gpu)),
+            Card(Trace("Pages out", Series(hw, "memory", 4), "/s", color: Ink.Disk))
+        ], 230, 3));
     }
 
-    private void Power(StackPanel cards, JsonElement hw)
+    private void Power(StackPanel cards, StackPanel details, JsonElement hw, double height)
     {
         var settings = hw.GetProperty("power").EnumerateArray().ToArray();
-        bool Source(JsonElement p) => p[0].ToString() is "Power mode" or "Power source" or "Energy saver" or "Base power plan";
-        string Details(IEnumerable<JsonElement> entries) => string.Join("\n", entries.Select(p => $"{p[0]}   {p[1]}"));
-        Tile(cards, "Current power source and mode", Details(settings.Where(Source)));
-        if (hw.GetProperty("battery").GetString() is string battery)
-            cards.Children.Add(Card(PulsePanel(Heading(battery), Trace("Battery discharge", Series(hw, "power", 1), " W"))));
-        if (Reading(hw.GetProperty("subtotal")) != null)
-            cards.Children.Add(Card(Trace("CPU + discrete GPU subtotal • not wall power", Series(hw, "power", 0), " W")));
-        var meters = hw.GetProperty("meters").EnumerateArray().ToArray();
-        if (meters.Length == 0) cards.Children.Add(Note("No component meters reported by Windows or the graphics driver."));
-        foreach (var pair in meters.Chunk(2))
-            cards.Children.Add(Across(pair.Select(p => Card(PulsePanel(
-                Trace(p[0].ToString(), p[2].EnumerateArray().Select(Reading), " W"),
-                Note($"{p[1]}   •   Last hour {Unit(p[3], " Wh")}")))).ToArray()));
-        cards.Children.Add(Note("Energy integrates adjacent recorded samples from the last hour and skips gaps. Overlapping sensors are not additive."));
+        bool Source(JsonElement p) => p[0].ToString() is "Power mode" or "Power source" or "Energy saver" or "Base power plan" or "Time remaining";
+        cards.Children.Add(AdaptiveTiles(settings.Where(Source)
+            .Select(p => Card(Stat(p[0].ToString(), p[1].ToString(), Ink.Power))).ToArray(), 156, 5));
         string[] names = ["CPU idle", "C1 time", "C2 time", "C3 time"];
-        var sensors = hw.GetProperty("idle").EnumerateArray().Select((p, i) => $"{names[i]}   {Unit(p, "%")}").ToList();
-        sensors.AddRange(hw.GetProperty("thermal").EnumerateArray().Select(p => $"ACPI {p[0]}   {Unit(p[1], " °C")}"));
-        sensors.AddRange(hw.GetProperty("boards").EnumerateArray().Select((b, i) =>
-            $"GPU {i}   •   Relative power {Unit(b.GetProperty("power"), "%")}   •   {Unit(b.GetProperty("temperature"), " °C")}   •   {Unit(b.GetProperty("voltage"), " mV")}"));
-        Tile(cards, "Processor and thermal sensors",
-            $"{Unit(hw.GetProperty("frequency"), " MHz")}   •   Performance {Unit(hw.GetProperty("performance"), "%")}\n" +
-            string.Join("\n", sensors) + "\nACPI zones are not necessarily CPU sensors. Relative power is not watts.");
-        Tile(cards, "Base plan settings", Details(settings.Where(p => !Source(p))) + "\nWindows power mode may override these defaults.");
+        var idle = hw.GetProperty("idle").EnumerateArray().Select((p, i) => (names[i], Unit(p, "%")));
+        details.Children.Add(Card(PulsePanel(Heading("Processor"), Metrics([
+            ("CPU frequency", Unit(hw.GetProperty("frequency"), " MHz")),
+            ("Performance", Unit(hw.GetProperty("performance"), "%")), .. idle]))));
+        foreach (var (board, i) in hw.GetProperty("boards").EnumerateArray().Select((b, i) => (b, i)))
+            details.Children.Add(Card(PulsePanel(Heading($"GPU {i}   •   {board.GetProperty("name")}"), Metrics([
+                ("Relative power", Unit(board.GetProperty("power"), "%")),
+                ("Temperature", Unit(board.GetProperty("temperature"), " °C")),
+                ("Voltage", Unit(board.GetProperty("voltage"), " mV"))]))));
+        var thermal = hw.GetProperty("thermal").EnumerateArray().Select(p => (p[0].ToString(), Unit(p[1], " °C"))).ToArray();
+        if (thermal.Length > 0) details.Children.Add(Card(PulsePanel(Heading("ACPI thermal zones"), Metrics(thermal))));
+        details.Children.Add(Hint("ACPI zones are not necessarily CPU sensors. Relative power is not watts."));
+        var graphs = new List<FrameworkElement>();
+        if (hw.GetProperty("battery").GetString() is string battery)
+            graphs.Add(Card(PulsePanel(Hint(battery), Trace("Battery discharge", Series(hw, "power", 1), " W", height: height, color: Ink.Power))));
+        if (Reading(hw.GetProperty("subtotal")) != null)
+            graphs.Add(Card(PulsePanel(Hint("Measured components, not wall power"),
+                Trace("CPU + discrete GPU", Series(hw, "power", 0), " W", height: height, color: Ink.Disk))));
+        var meters = hw.GetProperty("meters").EnumerateArray().ToArray();
+        foreach (var p in meters.Where(m => m[2].EnumerateArray().Any(s => Reading(s).HasValue)))
+            graphs.Add(Card(PulsePanel(Hint(p[1].ToString()),
+                Trace(p[0].ToString(), p[2].EnumerateArray().Select(Reading), " W", height: height, color: Ink.Power))));
+        if (graphs.Count > 0) cards.Children.Add(AdaptiveTiles(graphs.ToArray(), 265, 3));
+        if (meters.Length == 0) cards.Children.Add(Hint("No component meters reported by Windows or the graphics driver."));
+        else cards.Children.Add(Card(PulsePanel(Heading("Component power"), ReadingTable(meters, [
+            new("Component", 2, p => p[0].ToString()), new("Source", 1.3, p => p[1].ToString()),
+            new("Now", 1, p => ValueText(p[2].EnumerateArray().Select(Reading).LastOrDefault(), " W"), Ink.Power),
+            new("Average", 1, p => ValueText(p[2].EnumerateArray().Select(Reading).Average(), " W")),
+            new("Peak", 1, p => ValueText(p[2].EnumerateArray().Select(Reading).Max(), " W")),
+            new("Last hour", 1, p => Unit(p[3], " Wh"))
+        ]), Hint("Energy excludes gaps in the last hour. Overlapping sensors are not additive."))));
+        var plan = settings.Where(p => !Source(p)).Select(p => (p[0].ToString(), p[1].ToString())).ToArray();
+        if (plan.Length > 0) cards.Children.Add(Card(PulsePanel(Heading("Base plan settings"),
+            Metrics(plan, 4), Hint("Windows power mode may override these defaults."))));
         InventoryDetails(cards, "Battery at last scan", "Battery");
     }
 }

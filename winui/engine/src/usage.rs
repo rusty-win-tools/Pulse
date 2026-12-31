@@ -74,7 +74,7 @@ impl Notebook {
                 .truncate(false)
                 .open(path.with_extension("lock"))?;
             file.try_lock()
-                .context("Another preview is saving subscriptions. Try again.")?;
+                .context("Another Pulse window is saving subscriptions. Try again.")?;
             Some(file)
         } else {
             None

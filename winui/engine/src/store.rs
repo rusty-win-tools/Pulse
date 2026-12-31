@@ -16,9 +16,9 @@ pub fn save(path: &Path, bytes: impl AsRef<[u8]>) -> io::Result<()> {
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 enum Theme {
-    #[default]
     System,
     Light,
+    #[default]
     Dark,
 }
 

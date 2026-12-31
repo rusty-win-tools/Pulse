@@ -10,28 +10,23 @@ public sealed partial class MainWindow
 {
     private (FrameworkElement content, Action<JsonElement> update, Action<string> find) BuildActivity()
     {
-        var query = new TextBox { Header = "Find an app", PlaceholderText = "Executable name" };
-        var exact = new CheckBox { Content = "Exact name", VerticalAlignment = VerticalAlignment.Bottom };
+        var query = new TextBox { PlaceholderText = "Find an app by name" };
+        var exact = new CheckBox { Content = "Exact name" };
         var sort = Choices("Most used", "CPU time", "Read", "Written", "Peak memory", "Peak CPU", "Peak GPU", "Last seen", "Name");
         var direction = Choices("Order", "Highest first", "Lowest first");
         string[] keys = ["cpu_ms", "read", "written", "peak_ram", "peak_cpu", "peak_gpu", "seen", "name"];
-        var compare = new CheckBox { Content = "Compare columns", IsChecked = true };
         var table = new ProcessTable();
         var headings = table.Headers.ToArray();
         var columns = new[] { 7, 4, 0, 1, 2, 3, 5 };
         string[] labels = ["CPU time", "Reads", "Writes", "RAM peak", "CPU peak", "GPU peak", "Last seen", "App"];
-        AutomationProperties.SetName(table.Rows, "Application history. Activate to show running processes.");
-        var list = new ListView();
-        var detail = PulsePanel(Note("Waiting for a sample…"));
-        var inspector = Inspector("Application history", list, detail);
-        var result = new Grid();
-        result.Children.Add(inspector);
-        result.Children.Add(table);
+        var list = table.Rows;
+        AutomationProperties.SetName(list, "Application history. Activate an app to inspect its usage.");
         JsonElement[] rows = [];
         JsonElement usage = default;
-        string? selected = null;
+        string? selected = null, inspecting = null;
+        Action<JsonElement>? updateDetail = null;
         bool preparing = false, menuOpen = false;
-        var caption = Note("Waiting for a sample…");
+        var caption = Hint("Waiting for a sample…");
         Task Processes(string name)
         {
             _openProcesses?.Invoke(name, null, null, null);
@@ -39,28 +34,36 @@ public sealed partial class MainWindow
         }
         void Inspect()
         {
-            if (preparing) return;
-            detail.Children.Clear();
-            if (list.SelectedIndex < 0 || list.SelectedIndex >= rows.Length)
-            {
-                detail.Children.Add(Note("No matching app has been observed. Try a different name."));
-                return;
-            }
+            if (preparing || list.SelectedIndex < 0 || list.SelectedIndex >= rows.Length) return;
             var row = rows[list.SelectedIndex];
             var name = row.GetProperty("name").ToString();
-            selected = name;
-            detail.Children.Add(Heading(name));
-            detail.Children.Add(Note($"Last seen {Stamp(row.GetProperty("seen"))}\nCPU time   {SpanText(row.GetProperty("cpu_ms").GetDouble() / 1000)}\nRead   {Bytes(row.GetProperty("read"))}\nWritten   {Bytes(row.GetProperty("written"))}"));
-            detail.Children.Add(Heading("Highest readings"));
-            detail.Children.Add(Note($"CPU   {Unit(row.GetProperty("peak_cpu"), "%")}\nWorking set   {Bytes(row.GetProperty("peak_ram"))}\nGPU   {Unit(row.GetProperty("peak_gpu"), "%")}"));
-            detail.Children.Add(ActionButton("Show running processes", () => Processes(name)));
-            detail.Children.Add(ActionButton("Copy app name", () => CopyValue(name)));
+            if (table.IsInspecting && inspecting == name && updateDetail != null)
+            {
+                updateDetail(row);
+                return;
+            }
+            inspecting = selected = name;
+            var last = Hint("");
+            var totals = new Border();
+            var peaks = new Border();
+            var detail = PulsePanel(last, totals, peaks, ActionButton("Show running processes", () => Processes(name), true),
+                ActionButton("Copy app name", () => CopyValue(name)));
             detail.Children.Add(ActionButton("Choose one process to end…", () => ChooseJob(name, _current)));
+            updateDetail = item =>
+            {
+                last.Text = $"Last seen {Stamp(item.GetProperty("seen"))}";
+                totals.Child = Inset(FactGroup("Usage", Ink.Cpu, [
+                    ("CPU time", SpanText(item.GetProperty("cpu_ms").GetDouble() / 1000)),
+                    ("Read", Bytes(item.GetProperty("read"))), ("Written", Bytes(item.GetProperty("written")))]));
+                peaks.Child = Inset(FactGroup("Highest readings", Ink.Memory, [
+                    ("CPU", Unit(item.GetProperty("peak_cpu"), "%")), ("Working set", Bytes(item.GetProperty("peak_ram"))),
+                    ("GPU", Unit(item.GetProperty("peak_gpu"), "%"))]));
+            };
+            updateDetail(row);
+            ShowDetails(table, name, detail);
         }
         void Show()
         {
-            inspector.Visibility = ShowIf(compare.IsChecked != true);
-            table.Visibility = ShowIf(compare.IsChecked == true);
             if (usage.ValueKind != JsonValueKind.Array || sort.SelectedIndex < 0 || menuOpen) return;
             string key = keys[sort.SelectedIndex];
             string Display(JsonElement row, int column)
@@ -85,53 +88,42 @@ public sealed partial class MainWindow
                     .ThenBy(r => (direction.SelectedIndex == 0 ? -1 : 1) * Reading(r.GetProperty(key)))
                     .ThenBy(r => r.GetProperty("name").ToString()).ToArray();
             caption.Text = rows.Length == 0 ? "No matching apps. Wait for a sample or clear your filter." :
-                $"{rows.Length} apps   •   Current and previous 23 hours. CPU and I/O exclude work before first observation.";
+                $"{rows.Length:N0} apps   •   Last 24 hours   •   CPU and I/O since first observation";
             int index = Array.FindIndex(rows, r => r.GetProperty("name").ToString() == selected);
             preparing = true;
             try
             {
-                if (compare.IsChecked != true)
+                columns[^1] = key == "seen" ? 6 : 5;
+                for (int i = 0; i < headings.Length; i++)
                 {
-                    PutRows(list, rows.Select(r => $"{(key == "name" ? "" : Display(r, sort.SelectedIndex))}     {r.GetProperty("name")}").ToArray(), index);
+                    int column = columns[i];
+                    headings[i].Content = labels[column] + (sort.SelectedIndex == column ? direction.SelectedIndex == 0 ? " ↓" : " ↑" : "");
                 }
-                else
+                table.UpdateRows(rows.Length, i =>
                 {
-                    columns[^1] = key == "seen" ? 6 : 5;
-                    for (int i = 0; i < headings.Length; i++)
-                    {
-                        int column = columns[i];
-                        headings[i].Content = labels[column] + (sort.SelectedIndex == column ? direction.SelectedIndex == 0 ? " ↓" : " ↑" : "");
-                    }
-                    table.UpdateRows(rows.Length, i =>
-                    {
-                        var row = rows[i];
-                        var values = columns.Select(c => Display(row, c)).ToArray();
-                        var description = string.Join("   •   ", values.Select((v, j) => $"{labels[columns[j]]} {v}"));
-                        return new ProcessLine(values[0], values[1], values[2], values[3], values[4], values[5], values[6], description);
-                    }, index);
-                }
+                    var row = rows[i];
+                    var values = columns.Select(c => Display(row, c)).ToArray();
+                    var description = string.Join("   •   ", values.Select((v, j) => $"{labels[columns[j]]} {v}"));
+                    return new ProcessLine(values[0], values[1], values[2], values[3], values[4], values[5], values[6], description);
+                }, index >= 0 || rows.Length == 0 ? index : 0);
             }
             finally { preparing = false; }
-            if (compare.IsChecked != true) Inspect();
+            if (index < 0) table.CloseDetails(restoreFocus: false);
+            else if (table.IsInspecting) Inspect();
         }
         void Clear() { exact.IsChecked = false; query.Text = ""; Show(); }
         BindSearch(list, query, Clear);
-        BindSearch(table.Rows, query, Clear);
         query.TextChanged += (_, _) => Show();
         query.KeyDown += (_, args) => { if (args.Key == VirtualKey.Escape) Clear(); };
         exact.Click += (_, _) => Show();
-        compare.Click += (_, _) => Show();
         sort.SelectionChanged += (_, _) => Show();
         direction.SelectionChanged += (_, _) => Show();
-        list.SelectionChanged += (_, _) => Inspect();
-        table.Rows.SelectionChanged += (_, _) =>
+        list.SelectionChanged += (_, _) =>
         {
-            if (!preparing && table.Rows.SelectedItem is ProcessLine row) selected = row.Name;
+            if (preparing || list.SelectedItem is not ProcessLine row) return;
+            selected = row.Name;
         };
-        table.Rows.ItemClick += async (_, args) =>
-        {
-            if (args.ClickedItem is ProcessLine row) await Processes(row.Name);
-        };
+        table.InspectOnActivation(Inspect);
         for (int i = 0; i < headings.Length; i++)
         {
             int index = i;
@@ -160,21 +152,24 @@ public sealed partial class MainWindow
             return menu;
         }
         BindMenu(list, Menu);
-        BindMenu(table.Rows, Menu);
-        var tools = PulsePanel(Across(query, sort, direction, exact), Row(compare, caption, ActionButton("History storage", () =>
-        {
-            GoTo(4);
-            return Task.CompletedTask;
-        })));
+        var search = SearchField(PageId.AppHistory, query, "Find an app");
+        var tools = PulsePanel(Toolbar(ResponsivePair(search, Actions(InlineChoice(sort), InlineChoice(direction), exact), 660)),
+            Row(new Grid(), caption, PageLink("History storage", () => GoTo(PageId.History))));
         Show();
-        return (WithTools(tools, result),
+        return (WithTools(tools, table),
             data => { usage = data.GetProperty("usage"); Show(); },
-            name => { compare.IsChecked = false; exact.IsChecked = true; query.Text = name; Show(); });
+            name =>
+        {
+            exact.IsChecked = true;
+            query.Text = selected = name;
+            Show();
+            Inspect();
+        });
     }
 
     private (FrameworkElement content, Func<Task> load, Func<long, Task> tick) BuildRewind(Action<string> showApp)
     {
-        var filter = new TextBox { Header = "Leading process", PlaceholderText = "Name, then Enter" };
+        var filter = new TextBox { PlaceholderText = "Filter by leading process" };
         var sort = Choices("Order", "Newest first", "Peak CPU", "Peak memory", "Peak disk", "Peak GPU",
             "Download", "Upload", "Disk read", "Disk write", "Battery drain", "GPU temperature");
         var window = Choices("Time window", "24 hours", "12 hours", "6 hours", "3 hours", "1 hour", "30 minutes", "20 minutes", "10 minutes");
@@ -182,19 +177,15 @@ public sealed partial class MainWindow
         string[] fields = ["recent", "cpu", "memory", "disk", "gpu", "rx", "tx", "disk_read", "disk_write", "watts", "gpu_temperature"];
         int[] periods = [1440, 720, 360, 180, 60, 30, 20, 10];
         bool remember = false, problem = false, resetting = false, painting = false;
-        var label = Note("Choose a reading to inspect the leading processes at that time.");
+        var label = Hint("Choose a reading to inspect the leading processes at that time.");
+        var saved = Caption("");
+        saved.VerticalAlignment = VerticalAlignment.Center;
         var graph = new Border();
-        var list = new ListView();
-        var detail = PulsePanel();
-        var compare = new CheckBox { Content = "Compare readings", IsChecked = true };
-        var inspector = Inspector("Snapshot history", list, detail);
         var table = new ProcessTable();
+        var list = table.Rows;
         var headings = table.Headers.ToArray();
         string[] columns = ["Local time", "CPU", "Memory", "Disk", "GPU", "Download", "Upload", "Read", "Write", "Drain", "GPU temp"];
         int[] displayed = [0, 1, 2, 3, 4, 5, 6];
-        var result = new Grid();
-        result.Children.Add(inspector);
-        result.Children.Add(table);
         AutomationProperties.SetName(table.Rows, "Compare snapshots. Activate a reading for diagnosis and leading processes.");
         int offset = 0, version = 0;
         long? until = null;
@@ -207,7 +198,7 @@ public sealed partial class MainWindow
             bool enabled = !remember && !problem;
             if (!await ConfirmAsync(enabled ? "Save performance history locally?" : "Turn off and clear history?",
                 enabled ? "Keep up to 24 hours of readings, leading process names and application usage, including this session, in the separate Pulse.WinUI profile. Records are not encrypted. Wi-Fi signal and individual process details are not saved." :
-                "Remove the preview’s saved readings and app usage, including the current session history. New readings remain in memory only. This does not affect subscriptions or classic Pulse.",
+                "Remove saved readings and app usage, including the current session history. New readings remain in memory only. This does not affect subscriptions or classic Pulse.",
                 enabled ? "Enable storage" : "Clear and turn off")) return;
             await CallAsync(new { op = "remember", enabled, confirmed = true });
             _hideOldUsage = !enabled;
@@ -216,33 +207,11 @@ public sealed partial class MainWindow
         previous.Click += async (_, _) => await GuardAsync(() => Load(Math.Max(0, offset - 100), until));
         next.Click += async (_, _) => await GuardAsync(() => Load(offset + 100, until));
         var latest = ActionButton("Latest", () => { follow.IsChecked = true; return Load(0); }, true);
-        void Compare(bool enabled)
+        table.InspectOnActivation(() =>
         {
-            compare.IsChecked = enabled;
-            table.Visibility = ShowIf(enabled);
-            inspector.Visibility = ShowIf(!enabled);
-            if (enabled) table.Rows.SelectedIndex = list.SelectedIndex;
-            var target = enabled ? table.Rows : list;
-            if (target.SelectedIndex >= 0) target.ScrollIntoView(target.SelectedItem);
-        }
-        Compare(true);
-        compare.Click += (_, _) => Compare(compare.IsChecked == true);
-        table.Rows.ItemClick += (_, args) =>
-        {
-            int index = table.Rows.Items.IndexOf(args.ClickedItem);
-            if (index < 0 || index >= rows.Length) return;
             follow.IsChecked = false;
-            list.SelectedIndex = index;
-            Compare(false);
-            list.Focus(FocusState.Keyboard);
-        };
-        list.KeyDown += (_, args) =>
-        {
-            if (args.Key != VirtualKey.Escape) return;
-            Compare(true);
-            table.Rows.Focus(FocusState.Keyboard);
-            args.Handled = true;
-        };
+            Inspect();
+        });
         for (int i = 0; i < headings.Length; i++)
         {
             int column = i;
@@ -266,12 +235,12 @@ public sealed partial class MainWindow
                 var valid = peak.ValueKind == JsonValueKind.Array;
                 var title = $"{name} peak   {(valid ? Unit(peak[1], "%") : "N/A")}";
                 var hint = valid ? $"{title} at {Stamp(peak[0])}. Clear filters and go to this reading." : title;
-                var button = ActionButton(title, () => Jump(peak[0].GetInt64()));
+                var tint = Ink.Resources[index];
+                var header = Row(Dot(tint), Hint($"{name} peak"), Figure(valid ? Unit(peak[1], "%") : "N/A", 16, tint));
+                var button = TileButton(hint, Card(PulsePanel(header, Plot(Series(lines, index), 100, 36, color: tint))),
+                    null, tint);
                 button.IsEnabled = valid;
-                button.Content = PulsePanel(Caption(title), Plot(Series(lines, index), 100, 28));
-                button.HorizontalAlignment = button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                ToolTipService.SetToolTip(button, hint);
-                AutomationProperties.SetName(button, hint);
+                button.Click += async (_, _) => await GuardAsync(() => Jump(peak[0].GetInt64()));
                 return button;
             }).ToArray());
         }
@@ -289,6 +258,7 @@ public sealed partial class MainWindow
             var issue = report.GetProperty("issue").GetString();
             problem = issue is not null;
             storage.Content = remember || problem ? "Clear & turn off" : "Save locally…";
+            saved.Text = remember ? "Saved locally" : "In memory only";
             storage.IsEnabled = true;
             offset = report.GetProperty("offset").GetInt32();
             int total = report.GetProperty("total").GetInt32();
@@ -328,81 +298,99 @@ public sealed partial class MainWindow
                     }
                     return new ProcessLine(values[0], values[1], values[2], values[3], values[4], values[5], values[6], description);
                 }, rows.Length == 0 ? -1 : selected);
-                var labels = rows.Select(row =>
-                {
-                    var sample = row.GetProperty("sample");
-                    var suffix = mode == "recent" ? row.GetProperty("diagnosis")[0].ToString() : Value(sample, mode);
-                    var gap = row.GetProperty("gap_until").ValueKind == JsonValueKind.Number ? "    •    Gap after" : "";
-                    return $"{Stamp(sample.GetProperty("at"))}    {suffix}{gap}";
-                }).ToArray();
-                PutRows(list, labels, selected);
-                Compare(compare.IsChecked == true && focus == null);
             }
             finally { painting = false; }
-            Inspect();
+            if (list.SelectedItem != null) list.ScrollIntoView(list.SelectedItem);
+            if (rows.Length == 0) table.CloseDetails(restoreFocus: false);
+            else if (focus != null || table.IsInspecting) Inspect();
             string range = until > 0
-                ? $"   •   All readings {Stamp(timeline.GetProperty("oldest"))} – {Stamp(timeline.GetProperty("until"))}   •   {timeline.GetProperty("gaps")} gaps" : "";
-            label.Text = (rows.Length == 0 ? "No matching readings. Wait or clear the filter." : $"{offset + 1}–{offset + rows.Length} of {total}   •   Select for details") +
-                $"   •   {(remember ? "Saved locally" : "In memory only")}{range}" + (issue is null ? "" : "\n" + issue);
+                ? $"   •   {Stamp(timeline.GetProperty("oldest"))} – {Stamp(timeline.GetProperty("until"))}   •   {timeline.GetProperty("gaps")} gaps" : "";
+            label.Text = (rows.Length == 0 ? "No matching readings. Clear the filter or wait for the next sample (about 10 seconds)." :
+                $"{offset + 1}–{offset + rows.Length} of {total} readings{range}") + (issue is null ? "" : "\n" + issue);
         }
         void Inspect()
         {
             int i = list.SelectedIndex;
-            detail.Children.Clear();
-            if (i < 0 || i >= rows.Length)
-            {
-                detail.Children.Add(Note("Snapshots are recorded about every 10 seconds while monitoring, for up to 24 hours."));
-                return;
-            }
+            if (i < 0 || i >= rows.Length) return;
+            var detail = PulsePanel();
             var s = rows[i].GetProperty("sample");
             var d = rows[i].GetProperty("diagnosis");
-            detail.Children.Add(Heading(d[0].ToString()));
-            detail.Children.Add(Note($"{Stamp(s.GetProperty("at"))}\n{d[1]}"));
+            detail.Children.Add(Line(Dot(d[0].ToString() == "No obvious bottleneck" ? Ink.Cpu : Ink.Disk), Heading(d[0].ToString())));
+            detail.Children.Add(Hint(d[1].ToString()));
             var gap = rows[i].GetProperty("gap_until");
             if (gap.ValueKind == JsonValueKind.Number) detail.Children.Add(Note($"No intervening readings before {Stamp(gap)}."));
-            detail.Children.Add(Note($"CPU {Unit(s.GetProperty("cpu"), "%")}   •   Memory {Unit(s.GetProperty("memory"), "%")}\nGPU {Unit(s.GetProperty("gpu"), "%")}   •   Disk {Unit(s.GetProperty("disk"), "%")}\nDown {Bytes(s.GetProperty("rx"), true)}   •   Up {Bytes(s.GetProperty("tx"), true)}"));
+            detail.Children.Add(Inset(AdaptiveTiles([Stat("CPU", Unit(s.GetProperty("cpu"), "%"), Ink.Cpu),
+                Stat("Memory", Unit(s.GetProperty("memory"), "%"), Ink.Memory),
+                Stat("GPU", Unit(s.GetProperty("gpu"), "%"), Ink.Gpu), Stat("Disk", Unit(s.GetProperty("disk"), "%"), Ink.Disk)], 76, 4)));
             detail.Children.Add(Heading("Leading processes"));
             string[] resources = ["CPU", "Memory", "I/O", "GPU"];
             int index = 0;
             foreach (var leader in s.GetProperty("top").EnumerateArray())
             {
                 var name = leader[0].ToString();
-                string caption = $"{resources[index++]}   •   {name}   {leader[1]}";
-                if (leader[1].ToString() == "N/A") detail.Children.Add(Note(caption));
-                else detail.Children.Add(TileButton($"App history for {name}", NoteLine(caption), () => showApp(name)));
+                var key = Caption(resources[index]);
+                key.Foreground = Ink.Resources[index++];
+                key.VerticalAlignment = VerticalAlignment.Center;
+                key.Width = 64;
+                var process = Label(name);
+                process.FontSize = 13;
+                var line = Row(key, process, Figure(leader[1].ToString(), 13));
+                line.Margin = new Thickness(7, 3, 7, 3);
+                if (leader[1].ToString() == "N/A") detail.Children.Add(line);
+                else detail.Children.Add(TileButton($"{key.Text}: {name}   {leader[1]}   •   App history", line, () => showApp(name)));
             }
-            detail.Children.Add(Note("Only leaders were recorded. Process I/O includes non-disk traffic."));
-            detail.Children.Add(Heading("Hardware"));
-            detail.Children.Add(Note($"{s.GetProperty("busiest_disk").GetString() ?? "No disk identified"}   •   Average active {Unit(s.GetProperty("disk_average"), "%")}\nRead {Bytes(s.GetProperty("disk_read"), true)}   •   Write {Bytes(s.GetProperty("disk_write"), true)}\nCommit {Unit(s.GetProperty("commit_load"), "%")}   •   Compressed {Bytes(s.GetProperty("compressed"))}\nKernel {Unit(s.GetProperty("kernel"), "%")}\nGPU {Unit(s.GetProperty("gpu_temperature"), " °C")}   •   Dedicated {Bytes(s.GetProperty("gpu_dedicated"))}\nBattery drain {Unit(s.GetProperty("watts"), " W")}\n" +
-                string.Join("\n", rows[i].GetProperty("meters").EnumerateArray().Select(p => $"{p[0]}   {Unit(p[1], " W")}"))));
+            detail.Children.Add(Hint("Only leaders were recorded. Process I/O includes non-disk traffic."));
+            var meters = rows[i].GetProperty("meters").EnumerateArray().Select(p => (p[0].ToString(), Unit(p[1], " W")));
+            detail.Children.Add(AdaptiveTiles([
+                Inset(FactGroup("Disk activity", Ink.Disk, [
+                    ("Busiest disk", s.GetProperty("busiest_disk").GetString() ?? "N/A"),
+                    ("Average active", Unit(s.GetProperty("disk_average"), "%")),
+                    ("Read", Bytes(s.GetProperty("disk_read"), true)), ("Write", Bytes(s.GetProperty("disk_write"), true))])),
+                Inset(FactGroup("System", Ink.Memory, [
+                    ("Commit", Unit(s.GetProperty("commit_load"), "%")), ("Compressed", Bytes(s.GetProperty("compressed"))),
+                    ("Kernel", Unit(s.GetProperty("kernel"), "%")), ("GPU temperature", Unit(s.GetProperty("gpu_temperature"), " °C")),
+                    ("Dedicated GPU", Bytes(s.GetProperty("gpu_dedicated")))])),
+                Inset(FactGroup("Network", Ink.Network, [
+                    ("Download", Bytes(s.GetProperty("rx"), true)), ("Upload", Bytes(s.GetProperty("tx"), true))])),
+                Inset(FactGroup("Power", Ink.Power, [("Battery drain", Unit(s.GetProperty("watts"), " W")), .. meters]))
+            ], 245, 2));
+            ShowDetails(table, Stamp(s.GetProperty("at")), detail);
         }
         list.SelectionChanged += (_, _) =>
         {
-            if (painting) return;
+            if (painting || list.SelectedIndex < 0) return;
             follow.IsChecked = false;
-            Inspect();
         };
-        table.Rows.SelectionChanged += (_, _) =>
-        {
-            if (painting || table.Rows.SelectedIndex < 0) return;
-            follow.IsChecked = false;
-            list.SelectedIndex = table.Rows.SelectedIndex;
-        };
-        table.Rows.PointerWheelChanged += (_, _) => follow.IsChecked = false;
         list.PointerWheelChanged += (_, _) => follow.IsChecked = false;
         follow.Click += async (_, _) => { if (follow.IsChecked == true) await GuardAsync(() => Load(0)); };
         sort.SelectionChanged += async (_, _) => await GuardAsync(() => Load(0));
         window.SelectionChanged += async (_, _) => await GuardAsync(() => Load(0));
-        filter.TextChanged += (_, _) => { if (!resetting) follow.IsChecked = false; };
+        var searchDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        searchDelay.Tick += async (_, _) =>
+        {
+            searchDelay.Stop();
+            if (activePage?.Id == PageId.History) await GuardAsync(() => Load(0));
+        };
+        filter.TextChanged += (_, _) =>
+        {
+            searchDelay.Stop();
+            if (resetting) return;
+            follow.IsChecked = false;
+            searchDelay.Start();
+        };
         filter.KeyDown += async (_, args) =>
         {
             if (args.Key == VirtualKey.Escape) filter.Text = "";
-            if (args.Key is VirtualKey.Enter or VirtualKey.Escape) await GuardAsync(() => Load(0));
+            if (args.Key is not (VirtualKey.Enter or VirtualKey.Escape)) return;
+            searchDelay.Stop();
+            await GuardAsync(() => Load(0));
         };
-        var tools = PulsePanel(Across(filter, sort, window), Across(latest, previous, next, follow, storage),
-            graph, Row(compare, label, new StackPanel()));
-        return (WithTools(tools, result), () => follow.IsChecked == true || until == null ? Load(0) : Load(offset, until,
-            list.SelectedIndex >= 0 && list.SelectedIndex < rows.Length && compare.IsChecked != true
+        saved.TextAlignment = TextAlignment.Right;
+        var search = SearchField(PageId.History, filter, "Find a leading process");
+        var tools = PulsePanel(Toolbar(ResponsivePair(search, Actions(InlineChoice(sort, 176), InlineChoice(window), follow), 690),
+            Row(Actions(latest, previous, next), saved, storage)), graph, label);
+        return (WithTools(tools, table), () => follow.IsChecked == true || until == null ? Load(0) : Load(offset, until,
+            list.SelectedIndex >= 0 && list.SelectedIndex < rows.Length
                 ? rows[list.SelectedIndex].GetProperty("sample").GetProperty("at").GetInt64() : null),
             at => follow.IsChecked == true && !_pulseInteraction && (until is null || at - until >= 10 || at < until)
                 ? Load(0) : Task.CompletedTask);

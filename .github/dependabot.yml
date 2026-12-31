@@ -1,7 +1,9 @@
 version: 2
 updates:
   - package-ecosystem: cargo
-    directory: /
+    directories:
+      - /
+      - /winui/engine
     schedule:
       interval: weekly
     open-pull-requests-limit: 0
@@ -9,6 +11,11 @@ updates:
       rust-security:
         applies-to: security-updates
         patterns: ["*"]
+  - package-ecosystem: nuget
+    directory: /winui
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule:

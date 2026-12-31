@@ -481,6 +481,8 @@ impl Engine {
                 .collect::<Vec<_>>()
         );
         self.awake.refresh();
+        let mut peaks = timeline::Peaks::default();
+        let trend: Vec<_> = self.trend.iter().map(|s| peaks.observe(s)).collect();
         let host = inspect::host(&self.data.frame.tasks);
         let rows = |tasks: &[Task]| {
             tasks
@@ -491,7 +493,7 @@ impl Engine {
         json!({
             "ready": true, "sample": sample.as_ref(), "diagnosis": history::diagnosis(&sample),
             "watch":watch.filter(|w|w.is_object()).and_then(|w|inspect::watch(&self.data,w)),
-            "trend": self.trend.iter().map(|s| [Some(s.cpu),Some(s.memory),s.disk,s.gpu]).collect::<Vec<_>>(),
+            "trend": trend, "peaks": peaks,
             "hardware": devices, "tasks": rows(&self.data.frame.tasks), "apps": rows(&self.data.frame.apps), "usage": self.activity.report(),
             "awake":self.awake.target(),"archive_error":self.archive.issue,"remember":self.archive.enabled()
         })
@@ -622,6 +624,32 @@ mod tests {
         .collect();
         assert_eq!(energy(&series, 60, &sensor), Some(1.5));
         assert_eq!(energy(&series, 3700, &sensor), None);
+    }
+
+    #[test]
+    fn dashboard_peaks_follow_the_visible_window_and_skip_missing_counters() {
+        let mut engine = Engine::default();
+        let mut read = |at, disk| {
+            let frame = Frame {
+                sample: Arc::new(Snapshot {
+                    at,
+                    disk,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            engine.accept(frame, json!({}), None)
+        };
+        read(100, Some(98.));
+        for at in 101..=159 {
+            read(at, Some(20.));
+        }
+        let data = read(160, None);
+        assert_eq!(data["peaks"][2], json!([159, 20.]));
+        assert!(data["trend"][59][2].is_null());
+        assert!(data["peaks"][3].is_null());
+        let after_gap = read(170, Some(0.));
+        assert_eq!(after_gap["peaks"][2], json!([170, 0.]));
     }
 
     #[test]

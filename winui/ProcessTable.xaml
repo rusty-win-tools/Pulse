@@ -7,62 +7,94 @@
         <Style x:Key="ColumnAction" TargetType="Button" BasedOn="{StaticResource SubtleButtonStyle}">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Right" />
-            <Setter Property="Padding" Value="2,4" />
+            <Setter Property="Padding" Value="0,4" />
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{ThemeResource MutedBrush}" />
+            <Setter Property="CornerRadius" Value="6" />
         </Style>
         <Style x:Key="Counter" TargetType="TextBlock">
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="TextWrapping" Value="WrapWholeWords" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="TextAlignment" Value="Right" />
             <Setter Property="FontSize" Value="13" />
+            <Setter Property="Typography.NumeralAlignment" Value="Tabular" />
         </Style>
+        <DataTemplate x:Key="RecordTemplate">
+            <Grid Margin="14,0,18,0" ColumnSpacing="8" MinHeight="36" DataContextChanged="BindRecord" />
+        </DataTemplate>
     </UserControl.Resources>
-    <Grid RowSpacing="4">
+    <SplitView x:Name="Inspection" PanePlacement="Right" PaneBackground="Transparent" OpenPaneLength="360">
+        <SplitView.Pane>
+            <Border Style="{StaticResource Card}" Margin="10,0,0,0" Padding="0">
+                <Grid RowDefinitions="Auto,*">
+                    <Grid Padding="16,8,8,8" ColumnDefinitions="*,Auto" ColumnSpacing="8"
+                          BorderBrush="{ThemeResource EdgeBrush}" BorderThickness="0,0,0,1">
+                        <TextBlock x:Name="DetailTitle" Style="{StaticResource SectionTitle}" TextWrapping="Wrap"
+                                   AutomationProperties.HeadingLevel="Level2" />
+                        <Button x:Name="Dismiss" Style="{StaticResource SubtleButtonStyle}" Width="32" Height="32"
+                                Padding="0" ToolTipService.ToolTip="Close details (Esc)" AutomationProperties.Name="Close details"
+                                Grid.Column="1">
+                            <FontIcon Glyph="&#xE711;" FontSize="14" />
+                        </Button>
+                    </Grid>
+                    <ScrollViewer x:Name="DetailScroll" Grid.Row="1" Padding="16,12,18,16"
+                                  HorizontalScrollMode="Disabled" HorizontalContentAlignment="Stretch" />
+                </Grid>
+            </Border>
+        </SplitView.Pane>
+        <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition />
         </Grid.RowDefinitions>
-        <Grid x:Name="Columns" Margin="12,0,16,0" ColumnSpacing="6">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="2*" />
-                <ColumnDefinition Width="0.75*" />
-                <ColumnDefinition />
-                <ColumnDefinition />
-                <ColumnDefinition />
-                <ColumnDefinition />
-                <ColumnDefinition />
-            </Grid.ColumnDefinitions>
-            <Button Style="{StaticResource ColumnAction}" HorizontalContentAlignment="Left" />
-            <Button Grid.Column="1" Style="{StaticResource ColumnAction}" />
-            <Button Grid.Column="2" Style="{StaticResource ColumnAction}" />
-            <Button Grid.Column="3" Style="{StaticResource ColumnAction}" />
-            <Button Grid.Column="4" Style="{StaticResource ColumnAction}" />
-            <Button Grid.Column="5" Style="{StaticResource ColumnAction}" />
-            <Button Grid.Column="6" Style="{StaticResource ColumnAction}" />
-        </Grid>
-        <ListView x:Name="ProcessList" Grid.Row="1" IsItemClickEnabled="True"
+        <Border Grid.RowSpan="2" Style="{StaticResource Card}" Padding="0" />
+        <Border Background="{ThemeResource RaisedBrush}" CornerRadius="10,10,0,0"
+                BorderBrush="{ThemeResource EdgeBrush}" BorderThickness="1" Padding="13,4,17,4">
+            <Grid x:Name="Columns" ColumnSpacing="8" />
+        </Border>
+        <ListView x:Name="ProcessList" Grid.Row="1" IsItemClickEnabled="True" Padding="0,3,0,5"
                   AutomationProperties.Name="Processes. Activate to inspect a process or expand an app. Shift F10 for actions.">
             <ListView.ItemContainerStyle>
                 <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="Padding" Value="10,3,14,3" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="Margin" Value="0" />
+                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="MinHeight" Value="36" />
                 </Style>
             </ListView.ItemContainerStyle>
             <ListView.ItemTemplate>
                 <DataTemplate x:DataType="local:ProcessLine">
-                    <Grid ColumnSpacing="6" ToolTipService.ToolTip="{x:Bind Description}"
+                    <Grid ColumnSpacing="8" ColumnDefinitions="2.4*,0.95*,*,*,*,*,*" Margin="14,0,18,0"
+                          MinHeight="36" ToolTipService.ToolTip="{x:Bind Description}"
                           AutomationProperties.Name="{x:Bind Description}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="2*" />
-                            <ColumnDefinition Width="0.75*" />
-                            <ColumnDefinition />
-                            <ColumnDefinition />
-                            <ColumnDefinition />
-                            <ColumnDefinition />
-                            <ColumnDefinition />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock Text="{x:Bind Name}" Style="{StaticResource Counter}" TextAlignment="Left" FontWeight="SemiBold" />
-                        <TextBlock Grid.Column="1" Text="{x:Bind Id}" Style="{StaticResource Counter}" />
+                        <Border Grid.ColumnSpan="7" Margin="-7,1,-6,1" CornerRadius="6"
+                                Background="{ThemeResource SelectionBrush}" Visibility="{x:Bind Expanded}" />
+                        <Border Grid.ColumnSpan="7" Opacity=".36" Margin="-7,0,-6,0"
+                                Background="{ThemeResource RaisedBrush}" Visibility="{x:Bind Child}" />
+                        <Grid ColumnDefinitions="Auto,Auto,*">
+                            <FontIcon Glyph="{x:Bind Chevron}" Visibility="{x:Bind Group}" Width="22" Margin="0,0,5,0"
+                                      FontSize="12" Foreground="{ThemeResource MintBrush}" />
+                            <Grid Grid.Column="1" Visibility="{x:Bind Child}" Width="38">
+                                <Border Width="2" HorizontalAlignment="Left" Margin="10,0,0,0" Background="{ThemeResource SelectionEdgeBrush}" />
+                                <Border Height="2" Margin="10,0,9,0" VerticalAlignment="Center" Background="{ThemeResource SelectionEdgeBrush}" />
+                            </Grid>
+                            <TextBlock Grid.Column="2" Text="{x:Bind Name}" Style="{StaticResource Counter}"
+                                       TextAlignment="Left" TextWrapping="NoWrap" FontWeight="{x:Bind NameWeight}" />
+                        </Grid>
+                        <TextBlock Grid.Column="1" Text="{x:Bind Id}" Style="{StaticResource Counter}" Visibility="{x:Bind Individual}" />
+                        <Border Grid.Column="1" Visibility="{x:Bind Group}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Padding="7,2" CornerRadius="10" Background="{ThemeResource SelectionBrush}"
+                                BorderBrush="{ThemeResource SelectionEdgeBrush}" BorderThickness="1">
+                            <TextBlock Text="{x:Bind Id}" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource MintBrush}" />
+                        </Border>
+                        <Border Grid.Column="2" CornerRadius="4" Margin="-3,4"
+                                Background="{ThemeResource MintBrush}" Opacity="{x:Bind CpuHeat}" />
+                        <Border Grid.Column="3" CornerRadius="4" Margin="-3,4"
+                                Background="{ThemeResource RamBrush}" Opacity="{x:Bind MemoryHeat}" />
                         <TextBlock Grid.Column="2" Text="{x:Bind First}" Style="{StaticResource Counter}" />
                         <TextBlock Grid.Column="3" Text="{x:Bind Second}" Style="{StaticResource Counter}" />
                         <TextBlock Grid.Column="4" Text="{x:Bind Third}" Style="{StaticResource Counter}" />
@@ -72,5 +104,6 @@
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>
-    </Grid>
+        </Grid>
+    </SplitView>
 </UserControl>

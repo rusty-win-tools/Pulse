@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using System.Text.Json;
 using Windows.System;
@@ -134,29 +136,40 @@ public sealed partial class MainWindow
     });
 
     private (FrameworkElement content, Action<JsonElement> update, Action<string, uint?, uint?, ulong?> find)
-        BuildProcesses(Action<string> showApp)
+        BuildProcesses(Action<string> showApp, bool details = false)
     {
-        var filter = new TextBox { Header = "Find a process", PlaceholderText = "Name, PID, engine or path" };
+        var filter = new TextBox { PlaceholderText = "Search by name, PID, engine or path" };
+        var search = SearchField(details ? PageId.Details : PageId.Processes, filter, "Find a process");
         var columns = Choices("Columns", "Resources", "CPU", "Memory", "I/O", "Graphics", "Details", "Sessions");
+        columns.Header = null;
+        AutomationProperties.SetName(columns, "Columns");
+        columns.Width = 132;
+        if (details) columns.SelectedIndex = 5;
         var criteria = TaskMetrics.Where(m => m.key != "count").ToArray();
         var sort = Choices("Sort by", criteria.Select(m => m.label).ToArray());
         var active = Choices("Activity", "All", "CPU ≥1%", "Using GPU", "I/O ≥1 MiB/s", "RAM ≥1 GiB");
-        var group = new CheckBox { Content = "Group by app" };
-        var freeze = new CheckBox { Content = "Freeze list" };
+        var group = new ToggleButton { Content = Actions(new FontIcon { Glyph = "\uE8A9", FontSize = 14 },
+            new TextBlock { Text = "Group by app" }) };
+        AutomationProperties.SetName(group, "Group by app");
+        var collapse = new Button { Content = "Collapse all", Style = StyleFor("SubtleButtonStyle"), Visibility = Visibility.Collapsed };
+        var freeze = new ToggleButton { Content = "Freeze list" };
+        var refine = new ToggleButton { Content = Line(new FontIcon { Glyph = "\uE71C", FontSize = 14 }, new TextBlock { Text = "Filters" }) };
+        AutomationProperties.SetName(refine, "Filters");
         var exact = new CheckBox { Content = "Exact name" };
-        var clear = new Button { Content = "Clear filters" };
         var order = new Button { Content = "↓ Highest first" };
-        var count = Caption("Waiting for a process sample…");
+        var count = Hint("Waiting for a process sample…");
         var table = new ProcessTable();
         var list = table.Rows;
         var headers = table.Headers.ToArray();
         var selectedText = NoteLine("");
         var inspect = new Button { Content = "Inspect", IsEnabled = false };
-        var menu = new Button { Content = "Actions", IsEnabled = false };
+        var menu = IconButton("\uE712", "Process actions");
+        menu.IsEnabled = false;
         var expanded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, int>? heldOrder = null;
         JsonElement shown = default;
         JsonElement[] rows = [];
-        string? selected = null;
+        string? selected = null, inspectedId = null;
         uint? scopedPid = null, scopedSession = null;
         ulong? scopedStart = null;
         bool painting = false, descending = true, resetting = false, menuOpen = false;
@@ -172,6 +185,20 @@ public sealed partial class MainWindow
             ["session", "parent", "started", "avg_cpu", "avg_gpu"]
         ];
         bool Grouped() => group.IsChecked == true;
+        var clear = new Button { Content = "Clear filters", Style = StyleFor("SubtleButtonStyle"), Visibility = Visibility.Collapsed };
+        collapse.Click += (_, _) =>
+        {
+            if (list.SelectedIndex >= 0 && list.SelectedIndex < rows.Length)
+            {
+                int index = list.SelectedIndex;
+                while (index > 0 && !IsApp(rows[index])) index--;
+                selected = Identity(rows[index]);
+            }
+            expanded.Clear();
+            Show();
+            if (list.SelectedItem != null) list.ScrollIntoView(list.SelectedItem);
+        };
+        clear.Click += (_, _) => Reset();
         void SetCriteria(string? field = null)
         {
             var key = field ?? (sort.SelectedIndex >= 0 && sort.SelectedIndex < criteria.Length ? criteria[sort.SelectedIndex].key : "cpu");
@@ -216,8 +243,23 @@ public sealed partial class MainWindow
             for (int i = 0; i < headers.Length; i++)
             {
                 var field = visibleKeys[i];
-                string name = TaskMetrics.First(m => m.key == field).label;
+                string name = field switch
+                {
+                    "name" when Grouped() => "Application",
+                    "count" => "Count",
+                    _ => TaskMetrics.First(m => m.key == field).label
+                };
                 headers[i].Content = name + (field == key ? descending ? " ↓" : " ↑" : "");
+                headers[i].Foreground = field switch
+                {
+                    "cpu" or "kernel" or "avg_cpu" or "cpu_ms" => Ink.Cpu,
+                    "ram" or "commit" or "private" or "peak" => Ink.Memory,
+                    "gpu" or "avg_gpu" or "dedicated" or "shared" => Ink.Gpu,
+                    "io" or "read_rate" or "write_rate" or "read" or "written" => Ink.Disk,
+                    _ => Ink.Muted
+                };
+                bool sortable = criteria.Any(c => c.key == field);
+                headers[i].IsEnabled = sortable;
                 ToolTipService.SetToolTip(headers[i], $"Sort by {name}");
             }
             order.Content = key is "name" or "engine"
@@ -252,7 +294,14 @@ public sealed partial class MainWindow
                 return ranked.ThenBy(t => (descending ? -1 : 1) * Reading(t.GetProperty(key)))
                     .ThenBy(t => t.GetProperty("name").ToString()).ThenBy(t => t.GetProperty("pid").GetUInt32());
             }
-            var matches = Sort(shown.GetProperty(Grouped() ? "apps" : "tasks").EnumerateArray().Where(Matches)).ToArray();
+            // Updating values should not move the row under a user inspecting a process or group.
+            if (!table.IsInspecting && (!Grouped() || expanded.Count == 0)) heldOrder = null;
+            IEnumerable<JsonElement> Ordered(IEnumerable<JsonElement> items)
+            {
+                var ranked = Sort(items);
+                return heldOrder == null ? ranked : ranked.OrderBy(t => heldOrder.GetValueOrDefault(Identity(t), int.MaxValue));
+            }
+            var matches = Ordered(shown.GetProperty(Grouped() ? "apps" : "tasks").EnumerateArray().Where(Matches)).ToArray();
             if (Grouped() && expanded.Count > 0)
             {
                 var members = shown.GetProperty("tasks").EnumerateArray().ToLookup(t => t.GetProperty("name").ToString(), StringComparer.OrdinalIgnoreCase);
@@ -261,58 +310,105 @@ public sealed partial class MainWindow
                 {
                     all.Add(item);
                     var name = item.GetProperty("name").ToString();
-                    if (expanded.Contains(name)) all.AddRange(Sort(members[name]));
+                    if (expanded.Contains(name)) all.AddRange(Ordered(members[name]));
                 }
                 rows = all.ToArray();
             }
             else rows = matches;
-            count.Text = $"{matches.Length:N0} {(Grouped() ? "apps" : "processes")}    •    {Stamp(shown.GetProperty("sample").GetProperty("at"))}    •    {(freeze.IsChecked == true ? "Frozen" : "Activate a row to inspect or expand. Right-click for actions.")}";
+            if (table.IsInspecting || (Grouped() && expanded.Count > 0)) HoldOrder();
+            filter.PlaceholderText = Grouped() ? "Search by app name" : "Search by name, PID, engine or path";
+            collapse.Visibility = ShowIf(Grouped() && rows.Length > matches.Length);
+            string totals = Grouped() ? $"{matches.Length:N0} apps   •   {matches.Sum(t => t.GetProperty("count").GetInt32()):N0} processes"
+                : matches.Length == 1 ? "1 process" : $"{matches.Length:N0} processes";
+            count.Text = totals;
+            if (freeze.IsChecked == true) count.Text += $"    •    Frozen at {Stamp(shown.GetProperty("sample").GetProperty("at"))}";
             if (scopedPid is uint filteredPid) count.Text += $"    •    PID {filteredPid}";
             if (scopedSession is uint session) count.Text += $"    •    Session {session}";
+            clear.Visibility = ShowIf(query.Length > 0 || active.SelectedIndex > 0 || exact.IsChecked == true ||
+                scopedPid.HasValue || scopedSession.HasValue);
             painting = true;
             try
             {
                 int visible = rows.Length == 1 || (selected is null && rows.Length > 0)
                     ? 0 : Array.FindIndex(rows, row => Identity(row) == selected);
+                var physical = Reading(shown.GetProperty("hardware").GetProperty("physical"));
                 table.UpdateRows(rows.Length, i =>
                 {
                     var r = rows[i];
                     string name = r.GetProperty("name").ToString();
                     var app = IsApp(r);
-                    string prefix = app ? expanded.Contains(name) ? "▾  " : "▸  " : Grouped() ? "      " : "";
-                    string pid = app ? $"×{r.GetProperty("count")}" : r.GetProperty("pid").ToString();
+                    var kind = app ? expanded.Contains(name) ? RowKind.ExpandedApp : RowKind.App
+                        : Grouped() ? RowKind.Member : RowKind.Plain;
+                    string pid = r.GetProperty(app ? "count" : "pid").ToString();
                     var values = visibleKeys.Skip(2).Select(k => Metric(r, k)).ToArray();
-                    string description = $"{name}  •  {(app ? "Processes" : "PID")} {pid}  •  " +
+                    string context = kind switch
+                    {
+                        RowKind.App => "Collapsed app",
+                        RowKind.ExpandedApp => "Expanded app",
+                        RowKind.Member => "Child process",
+                        _ => "Process"
+                    };
+                    string description = $"{context}: {name}  •  {(app ? "Processes" : "PID")} {pid}  •  " +
                         string.Join("   ", values.Select((v, j) => $"{headers[j + 2].Content} {v}"));
-                    return new ProcessLine(prefix + name, pid, values[0], values[1], values[2], values[3], values[4], description);
+                    double cpu = visibleKeys[2] == "cpu" ? Math.Clamp((Reading(r.GetProperty("cpu")) ?? 0) / 100, 0, 1) : 0;
+                    double memory = visibleKeys[3] == "ram" && physical > 0
+                        ? Math.Clamp((Reading(r.GetProperty("ram")) / physical) ?? 0, 0, 1) : 0;
+                    string title = kind == RowKind.Member ? $"PID {pid}   •   {r.GetProperty("state")}" : name;
+                    return new ProcessLine(title, kind == RowKind.Member ? "" : pid,
+                        values[0], values[1], values[2], values[3], values[4], description, kind, cpu, memory);
                 }, visible);
             }
             finally { painting = false; }
             Select();
         }
-        void Find(string name, uint? pid, uint? session, ulong? start)
+        void HoldOrder()
         {
+            heldOrder ??= [];
+            for (int i = 0; i < rows.Length; i++) heldOrder[Identity(rows[i])] = i;
+        }
+        async void Find(string name, uint? pid, uint? session, ulong? start)
+        {
+            table.CloseDetails(restoreFocus: false);
+            bool inspectTarget = name.Length > 0 && pid.HasValue && start.HasValue;
             resetting = true;
             try
             {
                 selected = null;
+                heldOrder = null;
                 group.IsChecked = freeze.IsChecked = false;
                 SetCriteria();
-                scopedPid = pid;
+                scopedPid = inspectTarget ? null : pid;
                 scopedSession = session;
-                scopedStart = start;
+                scopedStart = inspectTarget ? null : start;
                 active.SelectedIndex = 0;
-                filter.Text = name;
-                exact.IsChecked = name.Length != 0;
+                filter.Text = inspectTarget ? "" : name;
+                exact.IsChecked = filter.Text.Length != 0;
             }
             finally { resetting = false; }
             shown = _current;
-            Show();
-            GoTo(1);
+            GoTo(details ? PageId.Details : PageId.Processes);
+            if (!inspectTarget) return;
+            int index = Array.FindIndex(rows, r => r.GetProperty("pid").GetUInt32() == pid &&
+                r.GetProperty("started").GetUInt64() == start && MatchesName(r, name, true));
+            if (index < 0)
+            {
+                Notify("That process has exited or changed. Choose another process.", InfoBarSeverity.Warning);
+                return;
+            }
+            list.SelectedIndex = index;
+            list.ScrollIntoView(list.SelectedItem);
+            await GuardAsync(() => ActivateRow(rows[index]));
         }
         Task ActivateRow(JsonElement row)
         {
-            if (!IsApp(row)) return InspectFile(row);
+            if (!IsApp(row))
+            {
+                if (table.IsInspecting && inspectedId == Identity(row)) return Task.CompletedTask;
+                inspectedId = Identity(row);
+                HoldOrder();
+                return InspectFile(table, row);
+            }
+            table.CloseDetails(restoreFocus: false);
             string name = row.GetProperty("name").ToString();
             selected = Identity(row);
             if (!expanded.Add(name)) expanded.Remove(name);
@@ -331,7 +427,7 @@ public sealed partial class MainWindow
             if (IsApp(row)) MenuAction(flyout, expanded.Contains(name) ? "Collapse group" : "Expand group", () => ActivateRow(row));
             else
             {
-                MenuAction(flyout, "Inspect process", () => InspectFile(row));
+                MenuAction(flyout, "Inspect process", () => ActivateRow(row));
                 if (row.GetProperty("path").GetString() is { Length: > 0 } path)
                 {
                     MenuAction(flyout, "Open file location", () => PulseAction(() => OpenLocation(row)));
@@ -355,6 +451,7 @@ public sealed partial class MainWindow
         }
         void Reset()
         {
+            table.CloseDetails(restoreFocus: false);
             scopedPid = scopedSession = null;
             scopedStart = null;
             exact.IsChecked = false;
@@ -377,7 +474,15 @@ public sealed partial class MainWindow
             var row = rows[index];
             await GuardAsync(() => ActivateRow(row));
         };
-        list.SelectionChanged += (_, _) => Select();
+        list.SelectionChanged += async (_, _) =>
+        {
+            if (painting) return;
+            Select();
+            int index = list.SelectedIndex;
+            if (!table.IsInspecting || index < 0 || index >= rows.Length) return;
+            if (IsApp(rows[index])) table.CloseDetails(restoreFocus: false);
+            else await GuardAsync(() => ActivateRow(rows[index]));
+        };
         list.KeyDown += async (_, args) =>
         {
             if (Grouped() && list.SelectedIndex >= 0 && args.Key is VirtualKey.Left or VirtualKey.Right)
@@ -406,6 +511,7 @@ public sealed partial class MainWindow
             {
                 if (index >= visibleKeys.Length) return;
                 var key = visibleKeys[index];
+                heldOrder = null;
                 int next = Array.FindIndex(criteria, m => m.key == key);
                 if (next < 0) return;
                 descending = next == sort.SelectedIndex ? !descending : key is not ("name" or "engine");
@@ -413,11 +519,21 @@ public sealed partial class MainWindow
                 Show();
             };
         }
-        filter.TextChanged += (_, _) => Show();
+        filter.TextChanged += (_, _) =>
+        {
+            if (resetting) return;
+            if (filter.FocusState != FocusState.Unfocused)
+            {
+                table.CloseDetails(restoreFocus: false);
+                scopedPid = scopedSession = null;
+                scopedStart = null;
+            }
+            Show();
+        };
         filter.KeyDown += (_, args) => { if (args.Key == VirtualKey.Escape) Reset(); };
-        clear.Click += (_, _) => Reset();
         group.Click += (_, _) =>
         {
+            table.CloseDetails(restoreFocus: false);
             scopedPid = scopedSession = null;
             scopedStart = null;
             selected = null;
@@ -425,10 +541,10 @@ public sealed partial class MainWindow
             SetCriteria();
             Show();
         };
-        order.Click += (_, _) => { descending = !descending; Show(); };
+        order.Click += (_, _) => { heldOrder = null; descending = !descending; Show(); };
         active.SelectionChanged += (_, _) => Show();
         exact.Click += (_, _) => Show();
-        sort.SelectionChanged += (_, _) => Show();
+        sort.SelectionChanged += (_, _) => { heldOrder = null; Show(); };
         columns.SelectionChanged += (_, _) =>
         {
             if (columns.SelectedIndex < 0) return;
@@ -437,18 +553,24 @@ public sealed partial class MainWindow
             Show();
         };
         freeze.Click += (_, _) => { shown = _current; Show(); };
-        var filters = Across(filter, columns, sort, active);
-        filters.ColumnDefinitions[0].Width = new GridLength(1.35, GridUnitType.Star);
-        var tools = PulsePanel(filters, Across(group, freeze, exact, order, clear), Row(_releaseRequest, _powerTarget, new StackPanel()), count);
-        var footer = Row(inspect, selectedText, menu);
-        var body = new Grid { RowSpacing = 8 };
-        body.RowDefinitions.Add(new RowDefinition());
-        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(footer, 1);
-        body.Children.Add(table);
-        body.Children.Add(footer);
+        var filters = ResponsivePair(search, Actions(columns, group, freeze, refine), 690);
+        var options = Across(Field(sort), Field(active), exact, order);
+        options.Visibility = Visibility.Collapsed;
+        order.VerticalAlignment = exact.VerticalAlignment = VerticalAlignment.Bottom;
+        refine.Click += (_, _) => options.Visibility = ShowIf(refine.IsChecked == true);
+        count.VerticalAlignment = VerticalAlignment.Center;
+        selectedText.VerticalAlignment = VerticalAlignment.Center;
+        selectedText.Foreground = Ink.Muted;
+        selectedText.FontSize = 13;
+        var tools = PulsePanel(Toolbar(filters, options), Row(count, selectedText, Actions(collapse, clear, inspect, menu)));
+        tools.Spacing = 6;
+        if (!details)
+        {
+            _powerTools = Row(_releaseRequest, _powerTarget, new Grid());
+            tools.Children.Add(_powerTools);
+        }
         Show();
-        return (WithTools(tools, body), data =>
+        return (WithTools(tools, table), data =>
         {
             if ((menuOpen || freeze.IsChecked == true) && shown.ValueKind == JsonValueKind.Object) return;
             shown = data;
