@@ -9,7 +9,7 @@ compare processes, hardware, power and the last 24 hours of activity.
 
 ## Windows downloads
 
-Sign in to GitHub with access to this repository. Check **Settings > System > About > System type** if you're unsure which file to use.
+Choose the download that matches **Settings > System > About > System type**. No GitHub account is required.
 
 | Your PC | Installer | Portable |
 | --- | --- | --- |
@@ -19,8 +19,10 @@ Sign in to GitHub with access to this repository. Check **Settings > System > Ab
 - **Installer:** Close the app before updating. Run the MSI, then open **Rusty Pulse** from Start. It installs for your account only. Uninstall in **Settings > Apps** without removing your data or portable copies.
 - **Portable:** Extract the ZIP to a folder and run `Pulse.exe`. No setup is required.
 
-The [latest release](https://github.com/rusty-win-tools/Pulse/releases/latest) includes standalone executables and checksums.
-To check a download, compare its `Get-FileHash` result in PowerShell with the entry for that filename in `SHA256SUMS.txt` (portable files) or `MSI-SHA256SUMS.txt` (installers).
+The [latest release](https://github.com/rusty-win-tools/Pulse/releases/latest) also includes standalone executables.
+To verify an MSI, ZIP or EXE, open PowerShell in your download folder and run
+`Get-FileHash .\Pulse-windows-x64.msi -Algorithm SHA256`, replacing the filename with yours.
+Compare the hash with the entry for that filename in `SHA256SUMS.txt` from the same release.
 
 Pulse requires a working DirectX graphics driver. It runs without administrator privileges or a background service.
 
@@ -202,9 +204,10 @@ of `dist\Pulse-windows-<arch>.zip`. Close Pulse before replacing `dist\Pulse.exe
 For a cross-build, install the matching MSVC libraries and Rust target, then
 pass `-Architecture arm64` or `-Architecture x64`. Cross-builds compile tests
 without running them. [GitHub Actions](https://github.com/rusty-win-tools/Pulse/actions/workflows/windows.yml)
-checks pull requests and `main` on both native architectures. Passing `main`
-builds publish a versioned GitHub Release. [Microsoft Store packaging and submission](https://github.com/rusty-win-tools/Pulse/blob/main/store/README.md)
-use the same verified binaries.
+checks pull requests and `main` on both native architectures. After a PR merges
+into `main`, a successful build publishes a versioned GitHub release and Actions
+artifacts. [Microsoft Store packaging and submission](https://github.com/rusty-win-tools/Pulse/blob/main/store/README.md)
+are paused.
 
 The sampler lives in `src\monitor.rs`, Windows counters in `src\counters.rs`,
 and the dashboard and design tokens in `src\ui`. `src\inventory.ps1` reads
