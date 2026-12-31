@@ -187,6 +187,23 @@ separately in `ai-usage.json` as plain local data until you remove them.
 Pulse doesn't save import paths or power requests. To remove all stored data, close Pulse and
 remove this folder. Pulse has no telemetry or cloud backend.
 
+## WinUI 3 preview
+
+The optional WinUI 3 interface uses a local Rust engine. It stores its own settings
+and Worksets under `%LOCALAPPDATA%\Rusty\Pulse.WinUI`. The release downloads
+still use the original interface; some features and shortcuts differ.
+
+From the repository root, with the .NET 10 SDK, Windows App Runtime 2, stable Rust
+for MSVC, Visual C++ tools and the Windows SDK:
+
+```powershell
+dotnet build .\winui\RustyPulse.csproj -c Release -r win-x64
+cargo test --locked --release --manifest-path .\winui\engine\Cargo.toml
+```
+
+Open `RustyPulse.exe` in the build output. Keep `rusty-pulse-engine.exe` and
+the other output files beside it. Press **Ctrl+Alt+J** for Worksets and help.
+
 ## Build from source
 
 Install [stable Rust](https://rustup.rs) with rustfmt and Clippy, Visual Studio
