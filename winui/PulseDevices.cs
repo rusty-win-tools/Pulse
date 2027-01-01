@@ -97,7 +97,7 @@ public sealed partial class MainWindow
                     new("Latency", 1, d => Unit(d.Counter(4), " ms")),
                     new("Queue", .8, d => Unit(d.Counter(5), ""))
                 ], d => focus(d.id), wrap: true))));
-            else cards.Children.Add(Hint("No physical disk counters. Read hardware inventory to check layout and status."));
+            else cards.Children.Add(Hint("No physical disk counters. Check Inventory for disk layout and status."));
         }
         else if (selection.FirstOrDefault() is { } disk)
         {
@@ -137,7 +137,7 @@ public sealed partial class MainWindow
                 new("Free", 1.1, v => Bytes(v.GetProperty("free"))),
                 new("Capacity", 1.1, v => Bytes(v.GetProperty("total"))),
                 new("Used", 1, v => Unit(v.GetProperty("used"), "%"), Ink.Disk)
-            ]), Hint("Capacity refreshes about every 15 seconds while monitoring storage."))));
+            ]), Hint("Capacity refreshes about every 15 seconds while monitoring."))));
     }
 
     private static (int ordinal, string label) QueueLabel(string id)
@@ -324,7 +324,7 @@ public sealed partial class MainWindow
         static string Connection(JsonElement item) => Connected(item) ? "Connected" : "Inactive";
         if (adapters.Length == 0)
         {
-            cards.Children.Add(EmptyState("\uE968", "No live interfaces", "Read hardware inventory to check adapters reported by Windows."));
+            cards.Children.Add(EmptyState("\uE968", "No live interfaces", "Check Inventory for adapters reported by Windows."));
             return;
         }
         var visible = adapters.Where(a => Connected(a) || includeInactive || InterfaceId(a) == selected)

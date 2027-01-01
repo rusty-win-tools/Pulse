@@ -17,7 +17,8 @@ public sealed partial class MainWindow
     private bool _pulseInteraction;
     private Window? _floating;
     private Action? _refreshFloating;
-    private TaskCompletionSource<bool>? _dashboardHidden;
+    private bool _dashboardHidden;
+    private NotificationIcon? _tray;
     private readonly TextBlock _powerTarget = Note("");
     private Grid? _powerTools;
     private readonly Button _releaseRequest = new() { Content = "Turn off", Visibility = Visibility.Collapsed };
@@ -33,37 +34,60 @@ public sealed partial class MainWindow
         finally { _pulseInteraction = false; }
     }
 
-    private async Task<bool> CloseDashboard()
+    private void UpdateBackgroundSetting()
     {
-        if (_floating is null) return true;
+        _keepRunning.IsChecked = hostAppearance.KeepRunning;
+        if (!hostAppearance.KeepRunning)
+        {
+            _tray?.Dispose();
+            _tray = null;
+            return;
+        }
+        _tray ??= new NotificationIcon(Hwnd, command => DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (hostClosing || _pulseClosed) return;
+            if (command == NotificationIcon.Command.Exit)
+            {
+                await RequestCloseAsync(exit: true);
+                return;
+            }
+            ShowDashboard();
+            if (command == NotificationIcon.Command.Unavailable)
+                Notify("The system tray is unavailable. Pulse reopened so you can still reach it.", InfoBarSeverity.Warning);
+        }));
+        if (!_tray.Install())
+            Notify("The system tray is unavailable. Pulse will exit when its last window closes.", InfoBarSeverity.Warning);
+    }
+
+    private async Task<bool> CloseDashboard(bool exit)
+    {
+        if (exit) return true;
+        if (_dashboardHidden) return false;
         if (_releaseRequest.Visibility == Visibility.Visible)
         {
             await CallAsync(new { op = "task", action = "off" });
             PowerIndicator(null);
         }
-        if (_floating is null) return true;
-        // Let the host finish its normal shutdown when the last window closes.
-        var hidden = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _dashboardHidden = hidden;
-        try
-        {
-            _floating.Activate();
-            AppWindow.Hide();
-            return await hidden.Task;
-        }
-        finally { _dashboardHidden = null; }
+        if (_tray?.Install() != true && _floating is null) return true;
+        _floating?.Activate();
+        AppWindow.Hide();
+        _dashboardHidden = true;
+        return false;
     }
 
-    private void ShowDashboard()
+    internal void ShowDashboard()
     {
-        if (_dashboardHidden is { } hidden)
+        if (hostClosing || _pulseClosed) return;
+        if (_dashboardHidden)
         {
             AppWindow.Show();
-            hidden.TrySetResult(false);
+            _dashboardHidden = false;
+            _redrawDashboard?.Invoke();
         }
         if (AppWindow.Presenter is OverlappedPresenter view && view.State == OverlappedPresenterState.Minimized)
             view.Restore();
         Activate();
+        NotificationIcon.SetForegroundWindow(Hwnd);
     }
 
     private static (Grid body, Action<JsonElement> update) MonitorReadings()
@@ -172,11 +196,15 @@ public sealed partial class MainWindow
                 presenter.PreferredMinimumHeight = (int)(210 * scale);
             }
             window.AppWindow.ResizeClient(new SizeInt32((int)(364 * scale), (int)(270 * scale)));
-            window.Closed += (_, _) =>
+            window.Closed += async (_, _) =>
             {
                 _refreshFloating = null;
                 _floating = null;
-                _dashboardHidden?.TrySetResult(true);
+                if (_dashboardHidden && !hostClosing && _tray?.Available != true)
+                {
+                    await RequestCloseAsync(exit: true);
+                    if (!hostClosing) ShowDashboard();
+                }
             };
             _refreshFloating = () =>
             {

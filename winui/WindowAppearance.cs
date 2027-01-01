@@ -2,13 +2,21 @@ using Microsoft.UI.Xaml;
 
 namespace RustyPreview;
 
-internal sealed record WindowPreferences(string Theme, bool Compact);
+internal sealed record WindowPreferences(string Theme, bool Compact, bool Background = true);
 
 internal sealed class WindowAppearance(FrameworkElement root, Action<bool> setCompact,
     Action<string> markTheme, Func<object, Task<WindowPreferences>> send, Action<string> warn)
 {
     private WindowPreferences preferences = new("Dark", false);
     private bool changed, compact, narrow;
+
+    internal bool KeepRunning => preferences.Background;
+
+    internal Task SetBackgroundAsync(bool enabled)
+    {
+        preferences = preferences with { Background = enabled };
+        return SaveAsync();
+    }
 
     internal async Task RestoreAsync()
     {
@@ -61,7 +69,10 @@ internal sealed class WindowAppearance(FrameworkElement root, Action<bool> setCo
         changed = true;
         try
         {
-            await send(new { op = "__appearance", save = new { theme = preferences.Theme, compact = preferences.Compact } });
+            await send(new { op = "__appearance", save = new
+            {
+                theme = preferences.Theme, compact = preferences.Compact, background = preferences.Background
+            } });
         }
         catch (OperationCanceledException error) when (error.CancellationToken.IsCancellationRequested) { }
         catch (PreviewException error) { warn($"Could not save window preferences. {error.Message}"); }

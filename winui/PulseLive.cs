@@ -66,7 +66,7 @@ public sealed partial class MainWindow
         var sample = data.GetProperty("sample");
         var hw = data.GetProperty("hardware");
         var traces = hw.GetProperty("traces");
-        panel.Children.Add(Caption($"{(_pulseTimer.IsEnabled ? "Live" : "Paused")}   •   {Stamp(sample.GetProperty("at"))}"));
+        panel.Children.Add(Caption($"{(_pulseTimer.IsRunning ? "Live" : "Paused")}   •   {Stamp(sample.GetProperty("at"))}"));
         void Add(string title, double?[] series, int section, string? id = null, bool network = false)
         {
             var color = section switch { 1 => Ink.Memory, 2 => Ink.Disk, 3 => Ink.Gpu, 4 => Ink.Network, _ => Ink.Cpu };

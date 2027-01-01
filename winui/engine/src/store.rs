@@ -22,11 +22,27 @@ enum Theme {
     Dark,
 }
 
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Appearance {
     theme: Theme,
     compact: bool,
+    #[serde(default = "background_default")]
+    background: bool,
+}
+
+fn background_default() -> bool {
+    true
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            theme: Theme::default(),
+            compact: false,
+            background: background_default(),
+        }
+    }
 }
 
 pub fn appearance(file: &Path, update: Option<Appearance>) -> io::Result<Appearance> {
@@ -180,4 +196,26 @@ pub fn guide(source: &str) -> Vec<(String, String)> {
         }
     }
     sections
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_to_tray_upgrades_existing_preferences_and_remembers_opt_out() -> io::Result<()> {
+        let folder = tempfile::tempdir_in(".")?;
+        let path = folder.path().join("window-appearance.json");
+        assert!(appearance(&path, None)?.background);
+        fs::write(&path, r#"{"theme":"Light","compact":true}"#)?;
+        let mut previous = appearance(&path, None)?;
+        assert!(previous.background);
+        previous.background = false;
+        appearance(&path, Some(previous))?;
+        let restored = appearance(&path, None)?;
+        assert!(matches!(restored.theme, Theme::Light));
+        assert!(restored.compact);
+        assert!(!restored.background);
+        Ok(())
+    }
 }

@@ -31,6 +31,7 @@ public sealed partial class MainWindow
     private readonly Dictionary<PageId, TextBlock> counters = [];
     private readonly Dictionary<string, Button> themeButtons = [];
     private readonly Grid themeSelector = new() { ColumnSpacing = 2 };
+    private readonly ToggleMenuFlyoutItem _keepRunning = new() { Text = "Keep running when closed" };
     private Route? activePage;
     private FrameworkElement? _activeView => activePage?.Body;
     private ProcessTable? inspectedTable;
@@ -189,7 +190,7 @@ public sealed partial class MainWindow
         bool icons = shortWindow || compact;
         RailFooter.Orientation = shortWindow && !compact ? Orientation.Horizontal : Orientation.Vertical;
         RailFooter.HorizontalAlignment = icons ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
-        RailFooter.Spacing = shortWindow && !compact ? 20 : 3;
+        RailFooter.Spacing = shortWindow && !compact ? 10 : 3;
         themeSelector.Visibility = ShowIf(!icons);
         compactTheme?.Visibility = ShowIf(icons);
         foreach (var item in RailFooter.Children.OfType<Button>())
@@ -267,6 +268,27 @@ public sealed partial class MainWindow
         compactTheme.Flyout = choices;
         RailFooter.Children.Add(compactTheme);
         MarkTheme("Dark");
+
+        var settings = RailLink("Settings", "\uE713");
+        var menu = new MenuFlyout();
+        _keepRunning.IsEnabled = false;
+        _keepRunning.Click += async (_, _) =>
+        {
+            var saving = hostAppearance.SetBackgroundAsync(_keepRunning.IsChecked);
+            UpdateBackgroundSetting();
+            await GuardAsync(() => saving);
+        };
+        ToolTipService.SetToolTip(_keepRunning, "Keep Pulse in the system tray after the last window closes.");
+        if (ownsMonitor)
+        {
+            menu.Items.Add(_keepRunning);
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+        var quit = new MenuFlyoutItem { Text = ownsMonitor ? "Exit Pulse" : "Close this window" };
+        quit.Click += async (_, _) => await RequestCloseAsync(exit: true);
+        menu.Items.Add(quit);
+        settings.Flyout = menu;
+        RailFooter.Children.Add(settings);
     }
 
     private async void GoTo(PageId id, bool returning = false)

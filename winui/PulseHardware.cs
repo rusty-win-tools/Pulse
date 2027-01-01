@@ -35,11 +35,13 @@ public sealed partial class MainWindow
         cards.Children.Add(Card(panel));
     }
 
-    private (FrameworkElement content, Action<JsonElement> update, Action<int, string?> select, Func<Task> tick) BuildDevices()
+    private (FrameworkElement content, Action<JsonElement> update, Action<int, string?> select) BuildDevices()
     {
         int section = -1;
         var target = new ComboBox { Width = 185, Visibility = Visibility.Collapsed };
-        var volumes = new CheckBox { Content = "Read local volumes" };
+        var volumeData = _providers["volumes"];
+        var inventoryData = _providers["inventory"];
+        var volumes = new CheckBox { Content = "Local volumes", IsChecked = volumeData.Automatic };
         var addresses = new CheckBox { Content = "Show IP addresses" };
         var inactive = new CheckBox { Content = "Include inactive" };
         var at = Caption("");
@@ -50,11 +52,9 @@ public sealed partial class MainWindow
         var footer = PulsePanel();
         var scroll = new ScrollViewer { Content = DashboardColumns(cards, details, footer) };
         JsonElement latest = default;
-        JsonElement[] mounted = [];
-        DateTime lastVolumes = DateTime.MinValue;
         (string key, string name)[] targets = [];
         int previous = -1;
-        bool drawing = false, refreshingVolumes = false, allEngines = false;
+        bool drawing = false, allEngines = false;
         string? engine = null;
         int clientPage = 0;
         var job = Hint("");
@@ -72,36 +72,11 @@ public sealed partial class MainWindow
             off.Visibility = ShowIf(name != null);
             choose.Visibility = ShowIf(name == null);
         };
-        CancellationTokenSource? waiting = null;
         var cancel = new Button { Content = "Stop waiting", Visibility = Visibility.Collapsed };
-        cancel.Click += (_, _) => waiting?.Cancel();
-        var read = new Button { Content = "Read hardware" };
-        BindAction(read, () => PulseAction(async () =>
-        {
-            using var stop = new CancellationTokenSource();
-            waiting = stop;
-            cancel.Visibility = Visibility.Visible;
-            try
-            {
-                Show();
-                await ReadProvider("inventory", stop.Token);
-                if (ProviderRows("inventory").Length == 0)
-                    Notify("Windows returned no accessible hardware inventory. Live counters are independent.", InfoBarSeverity.Warning);
-            }
-            catch (OperationCanceledException) when (stop.IsCancellationRequested)
-            {
-                Notify("Stopped waiting. Read again to retrieve the provider’s result.");
-            }
-            finally
-            {
-                cancel.Visibility = Visibility.Collapsed;
-                waiting = null;
-                Show();
-            }
-        }));
-        AutomationProperties.SetName(read, "Read hardware inventory");
-        ToolTipService.SetToolTip(read, "Use the local read-only Windows hardware query. Refreshes device information on all hardware pages.");
-        ToolTipService.SetToolTip(volumes, "Read mounted local fixed volumes now and about every 15 seconds while viewing storage.");
+        cancel.Click += (_, _) => inventoryData.Pending?.Cancel();
+        var read = ActionButton("Refresh hardware", () => ReadProvider("inventory"));
+        ToolTipService.SetToolTip(read, "Update the local inventory on all hardware pages.");
+        ToolTipService.SetToolTip(volumes, "Read mounted local volumes about every 15 seconds while monitoring.");
         void SetTarget(string heading, (string key, string name)[] items)
         {
             AutomationProperties.SetName(target, heading);
@@ -142,11 +117,13 @@ public sealed partial class MainWindow
                 var sample = latest.GetProperty("sample");
                 var hw = latest.GetProperty("hardware");
                 var inventory = ProviderRows("inventory");
-                bool scanned = _providers.TryGetValue("inventory", out var provider);
-                at.Text = waiting != null ? "Reading hardware…" : scanned ? $"Inventory at {provider.read:T}" : "";
+                bool waiting = inventoryData.Pending != null;
+                at.Text = inventoryData.Issue ?? (waiting ? "Reading hardware…" :
+                    inventoryData.ReadAt == DateTime.MinValue ? "" :
+                    inventory.Length == 0 ? "No inventory available" : $"Inventory at {inventoryData.ReadAt:T}");
                 at.Visibility = ShowIf(at.Text.Length > 0);
-                read.Content = scanned ? "Refresh hardware" : "Read hardware";
-                read.Visibility = ShowIf(waiting == null);
+                read.Visibility = ShowIf(!waiting);
+                cancel.Visibility = ShowIf(waiting);
                 context.Visibility = ShowIf(index is 1 or 5);
                 cards.Children.Clear();
                 details.Children.Clear();
@@ -167,8 +144,11 @@ public sealed partial class MainWindow
                     case 2:
                         var disks = DiskKeys(hw, inventory);
                         SetTarget("Physical disk", [("", "All disks"), ..disks.Select(d => (d.id, $"Disk {d.key}"))]);
+                        if (volumeData.Automatic && volumeData.Issue != null)
+                            details.Children.Add(Between(Hint(volumeData.Issue), ActionButton("Retry volumes", () => ReadProvider("volumes"))));
                         Storage(cards, details, hw, disks, Selected(), Focus,
-                            volumes.IsChecked == true ? mounted : null, lastVolumes, chartHeight);
+                            volumeData.Automatic && (volumeData.Issue == null || volumeData.Rows.Length > 0) ? volumeData.Rows : null,
+                            volumeData.ReadAt, chartHeight);
                         var leaders = details.Children.Count == 0 || !split ? details : cards;
                         leaders.Children.Add(LeaderCard("Process I/O", latest, "io", "Includes non-disk activity across all drives."));
                         break;
@@ -213,33 +193,12 @@ public sealed partial class MainWindow
             }
             finally { drawing = false; }
         }
-        async Task RefreshVolumes()
-        {
-            if (refreshingVolumes || volumes.IsChecked != true || section != 2 ||
-                DateTime.Now - lastVolumes < TimeSpan.FromSeconds(15)) return;
-            refreshingVolumes = true;
-            try
-            {
-                var result = await CallAsync(new { op = "volumes", requested = true });
-                if (volumes.IsChecked != true || _pulseClosed) return;
-                mounted = result.EnumerateArray().ToArray();
-                lastVolumes = DateTime.Now;
-                Show();
-            }
-            catch
-            {
-                volumes.IsChecked = false;
-                Show();
-                throw;
-            }
-            finally { refreshingVolumes = false; }
-        }
+        volumeData.Changed = () => { if (!_dashboardHidden && activePage?.Id == PageId.Storage) Show(); };
         volumes.Click += async (_, _) =>
         {
-            mounted = [];
-            lastVolumes = DateTime.MinValue;
-            Show();
-            await GuardAsync(RefreshVolumes);
+            volumeData.Automatic = volumes.IsChecked == true;
+            if (volumeData.Automatic) await GuardAsync(() => ReadProvider("volumes"));
+            else Show();
         };
         addresses.Click += (_, _) => Show();
         inactive.Click += (_, _) => Show();
@@ -273,7 +232,7 @@ public sealed partial class MainWindow
         {
             if (args.Key == Windows.System.VirtualKey.Escape) args.Handled = BackToList();
         };
-        return (WithTools(tools, scroll), data => { latest = data; Show(); }, Select, RefreshVolumes);
+        return (WithTools(tools, scroll), data => { latest = data; Show(); }, Select);
     }
 
     private static void Memory(StackPanel cards, JsonElement hw, JsonElement sample, double chartHeight)

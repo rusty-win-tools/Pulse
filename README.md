@@ -22,7 +22,7 @@ Choose the download that matches **Settings > System > About > System type**. No
 | Intel or AMD (x64) | [Install x64](https://github.com/rusty-win-tools/Pulse/releases/latest/download/Pulse-windows-x64.msi) | [x64 ZIP](https://github.com/rusty-win-tools/Pulse/releases/latest/download/Pulse-windows-x64.zip) |
 | Windows on Arm (ARM64) | [Install ARM64](https://github.com/rusty-win-tools/Pulse/releases/latest/download/Pulse-windows-arm64.msi) | [ARM64 ZIP](https://github.com/rusty-win-tools/Pulse/releases/latest/download/Pulse-windows-arm64.zip) |
 
-- **Installer:** Close the app before updating. Run the MSI, then open **Rusty Pulse** from Start. It installs for your account only. Uninstall in **Settings > Apps** without removing your data or portable copies.
+- **Installer:** Choose **Exit Pulse** before updating. Run the MSI, then open **Rusty Pulse** from Start. It installs for your account only. Uninstall in **Settings > Apps** without removing your data or portable copies.
 - **Portable:** Extract the **entire ZIP** to a new folder and run `Pulse.exe`. Keep the runtime, resources, subfolders and `rusty-pulse-engine.exe` alongside it.
 
 Both formats include .NET and the Windows App SDK. `Pulse.exe` alone is not a portable copy.
@@ -31,6 +31,20 @@ To verify an MSI or ZIP, open PowerShell in your download folder and run
 Compare the hash with the entry in [SHA256SUMS.txt](https://github.com/rusty-win-tools/Pulse/releases/latest/download/SHA256SUMS.txt) from the same release.
 
 Pulse requires a working DirectX graphics driver. It runs without administrator privileges or a background service.
+
+## Background monitoring
+
+Open Pulse once to start monitoring. **Users**, **Services**, **Startup**,
+**Inventory** and mounted local volumes load automatically. While monitoring,
+sessions and services refresh about every 10 seconds, volumes every 15 seconds,
+and startup and inventory every 10 minutes. **Refresh** requests an earlier update.
+
+Closing the dashboard keeps Pulse running in the system tray by default.
+Click the tray icon or open Pulse again to return. Right-click the icon and
+choose **Exit Pulse** to stop monitoring and close all Pulse windows.
+To exit when the last window closes instead, turn off **Settings → Keep
+running when closed** in the sidebar. This setting does not start Pulse at
+Windows sign-in. **Pause monitoring** stays in effect when the window is hidden.
 
 ## Find a slowdown
 
@@ -62,7 +76,7 @@ time or I/O over the day.
 - **Startup** lists Run keys and Startup folders. Windows event 101 provides
   recent slow-start durations when available. Windows Settings manages startup.
 - **Float monitor** keeps CPU, memory, GPU, disk, download and upload graphs
-  on top of other windows. Select **Show dashboard** to return. Close both windows to exit.
+  on top of other windows. Select **Show dashboard** to return.
 
 ## Keep a running job awake
 
@@ -197,8 +211,8 @@ classic app's `%LOCALAPPDATA%\Pulse` profile.
 History stays in memory by default. **History → Save locally** keeps up to
 24 hours of readings, leading executable names and app usage on disk.
 **Clear & turn off** removes that history without deleting subscriptions or
-Worksets. Local files aren't encrypted. To remove all WinUI data, close both
-Pulse windows and remove the WinUI profile folder. Pulse has no telemetry or cloud backend.
+Worksets. Local files aren't encrypted. To remove all WinUI data, choose
+**Exit Pulse** and remove the WinUI profile folder. Pulse has no telemetry or cloud backend.
 
 ## Build from source
 
@@ -219,7 +233,7 @@ For a cross-build, install the matching MSVC libraries and Rust target, then
 pass `-Architecture arm64` or `-Architecture x64`. Cross-builds compile tests
 without running them. [GitHub Actions](https://github.com/rusty-win-tools/Pulse/actions/workflows/windows.yml)
 checks pull requests and `main` on both native architectures. A successful
-build of the current PR merge on `main` publishes both ZIPs, both installers
+build of the current independently approved PR merge on `main` publishes both ZIPs, both installers
 and `SHA256SUMS.txt`. [Microsoft Store packaging and submission](https://github.com/rusty-win-tools/Pulse/blob/main/store/README.md)
 are paused.
 

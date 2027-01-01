@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -16,15 +17,24 @@ public sealed partial class MainWindow : Window
     private readonly PreviewClient bridge = new();
     private readonly WorksetsDialog worksets = new();
     private readonly WindowAppearance hostAppearance;
+    private readonly bool ownsMonitor;
     private bool hostClosing, hostCheckingClose, hostCanClose, hostDialog, hostNarrow;
     private bool hostReceivingInputs;
-    private Func<Task<bool>>? CanClosePreviewAsync { get; set; }
+    private Func<bool, Task<bool>>? CanClosePreviewAsync { get; set; }
+    private Task? restoringPreferences;
     private Func<string[], Task>? ReceivePathsAsync { get; set; }
     private nint Hwnd => WinRT.Interop.WindowNative.GetWindowHandle(this);
 
-    public MainWindow()
+    public MainWindow(bool ownsMonitor)
     {
+        this.ownsMonitor = ownsMonitor;
         InitializeComponent();
+        var version = typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (version != null)
+        {
+            BuildVersion.Text = $"v{version}";
+            Title = $"Pulse v{version} — WinUI 3";
+        }
         hostAppearance = new(Root, FitRail, MarkTheme, bridge.ReadAsync<WindowPreferences>,
             message => Notify(message, InfoBarSeverity.Warning));
         ExtendsContentIntoTitleBar = true;
@@ -61,10 +71,17 @@ public sealed partial class MainWindow : Window
         }
         AddAccelerator(VirtualKey.B, VirtualKeyModifiers.Control, TogglePane);
         AddAccelerator(VirtualKey.J, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, ShowWorksets);
+        restoringPreferences = GuardAsync(hostAppearance.RestoreAsync);
         GoTo(PageId.Overview);
+        await restoringPreferences;
+        if (hostClosing) return;
+        if (ownsMonitor)
+        {
+            _keepRunning.IsEnabled = true;
+            UpdateBackgroundSetting();
+        }
         var inputs = Environment.GetCommandLineArgs().Skip(1).ToArray();
         if (inputs.Length > 0) OfferInputs(inputs[0] == "--handoff" ? inputs[1..] : inputs);
-        await GuardAsync(hostAppearance.RestoreAsync);
     }
 
     internal static bool LocalInputPaths(string[] paths) =>
@@ -322,6 +339,11 @@ public sealed partial class MainWindow : Window
     {
         if (hostCanClose) return;
         args.Cancel = true;
+        await RequestCloseAsync(exit: false);
+    }
+
+    private async Task RequestCloseAsync(bool exit)
+    {
         if (hostClosing || hostDialog || hostCheckingClose || hostReceivingInputs) return;
         if (CanClosePreviewAsync is { } check)
         {
@@ -331,7 +353,8 @@ public sealed partial class MainWindow : Window
             {
                 // A save or confirmation needs both the engine and the dialog host.
                 await Task.Yield();
-                await GuardAsync(async () => { canClose = await check(); });
+                if (restoringPreferences != null) await restoringPreferences;
+                await GuardAsync(async () => { canClose = await check(exit); });
             }
             finally { hostCheckingClose = false; }
             if (!canClose) return;

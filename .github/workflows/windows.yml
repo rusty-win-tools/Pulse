@@ -35,12 +35,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Require a merged PR at the tip of main for automatic releases
+      - name: Require an approved PR merge at the tip of main for automatic releases
         if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .\.github\scripts\require-merge.ps1 -ForGitHubRelease
+        run: .\.github\scripts\require-merge.ps1
       - name: Lint GitHub Actions
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - name: Compute version from release tags and commits
@@ -219,7 +219,7 @@ jobs:
             test "$(jq -r .targetCommitish <<< "$info")" = "$GITHUB_SHA"
           else
             base="https://github.com/$GH_REPO/releases/download/$TAG/$APP-windows"
-            notes="Install for your Windows account: **[Intel or AMD (x64)]($base-x64.msi)** or **[Windows on Arm (ARM64)]($base-arm64.msi)**. Close the app before updating. Find it in Start under Rusty Apps.
+            notes="Install for your Windows account: **[Intel or AMD (x64)]($base-x64.msi)** or **[Windows on Arm (ARM64)]($base-arm64.msi)**. Choose **Exit Pulse** from the system tray or Settings before updating. Find it in Start under Rusty Apps.
 
           Prefer a portable copy? Extract the entire [x64 ZIP]($base-x64.zip) or [ARM64 ZIP]($base-arm64.zip) and run **$APP.exe**. Keep the WinUI 3 runtime and Rust engine beside it. SHA-256 checksums are attached."
             gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "$APP $TAG" --generate-notes --notes "$notes"
