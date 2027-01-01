@@ -34,8 +34,10 @@
                 <Grid ColumnDefinitions="*,Auto">
                     <StackPanel x:Name="Brand" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="7,0,0,0">
                         <Image Width="32" Height="32" Source="ms-appx:///Logo.png" />
-                        <TextBlock Text="Pulse" FontSize="23" FontWeight="SemiBold" Foreground="{ThemeResource InkBrush}"
-                                   VerticalAlignment="Center" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Pulse" FontSize="21" FontWeight="SemiBold" Foreground="{ThemeResource InkBrush}" />
+                            <TextBlock x:Name="BuildVersion" Style="{StaticResource Caption}" />
+                        </StackPanel>
                     </StackPanel>
                     <Button Grid.Column="1" Click="ToggleNavigation" Width="38" Height="34" Padding="0"
                             Style="{StaticResource SubtleButtonStyle}" AutomationProperties.Name="Toggle navigation"

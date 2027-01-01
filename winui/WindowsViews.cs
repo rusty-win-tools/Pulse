@@ -9,10 +9,35 @@ namespace RustyPreview;
 
 public sealed partial class MainWindow
 {
-    private readonly Dictionary<string, (DateTime read, JsonElement[] rows)> _providers = [];
+    private sealed class WindowsReading(int intervalSeconds)
+    {
+        internal TimeSpan Interval { get; } = TimeSpan.FromSeconds(intervalSeconds);
+        internal DateTime ReadAt { get; set; }
+        internal long NextRead { get; set; }
+        internal JsonElement[] Rows { get; set; } = [];
+        internal CancellationTokenSource? Pending { get; set; }
+        internal bool Automatic { get; set; } = true;
+        internal string? Issue { get; set; }
+        internal Action? Changed { get; set; }
+    }
+
+    private readonly Dictionary<string, WindowsReading> _providers = new()
+    {
+        ["users"] = new(10), ["services"] = new(10), ["volumes"] = new(15),
+        ["startup"] = new(600), ["inventory"] = new(600)
+    };
     private ulong? _preferredAdapter;
 
-    private JsonElement[] ProviderRows(string section) => _providers.TryGetValue(section, out var data) ? data.rows : [];
+    private JsonElement[] ProviderRows(string section) => _providers[section].Rows;
+
+    private Task RefreshProviders()
+    {
+        // User totals and service host identities need a real process sample first.
+        var due = _providers.Where(pair => pair.Value.Automatic && pair.Value.Pending == null &&
+            Environment.TickCount64 >= pair.Value.NextRead &&
+            (pair.Key is not ("users" or "services") || _current.ValueKind == JsonValueKind.Object));
+        return Task.WhenAll(due.Select(pair => ReadProvider(pair.Key)));
+    }
 
     private static Brush StateTint(string state) => state switch
     {
@@ -39,8 +64,10 @@ public sealed partial class MainWindow
         return panel;
     }
 
-    private async Task ReadProvider(string section, CancellationToken token)
+    private async Task<JsonElement[]> QueryWindows(string section, CancellationToken token)
     {
+        if (section == "volumes")
+            return (await CallAsync(new { op = "volumes", requested = true })).EnumerateArray().ToArray();
         var result = await CallAsync(new { op = "windows", section, start = true });
         for (int i = 0; result.GetProperty("pending").GetBoolean(); i++)
         {
@@ -48,11 +75,43 @@ public sealed partial class MainWindow
             await Task.Delay(500, token);
             result = await CallAsync(new { op = "windows", section });
         }
-        token.ThrowIfCancellationRequested();
-        var rows = result.GetProperty("rows").EnumerateArray().ToArray();
-        if (rows.Length == 0 && ProviderRows(section).Length > 0)
-            throw new InvalidOperationException("Windows returned no accessible entries. The previous reading is still shown.");
-        _providers[section] = (DateTime.Now, rows);
+        return result.GetProperty("rows").EnumerateArray().ToArray();
+    }
+
+    private async Task ReadProvider(string section)
+    {
+        var provider = _providers[section];
+        if (provider.Pending != null || _pulseClosed || hostClosing) return;
+        using var waiting = new CancellationTokenSource();
+        provider.Pending = waiting;
+        provider.Issue = null;
+        try
+        {
+            provider.Changed?.Invoke();
+            var rows = await QueryWindows(section, waiting.Token);
+            waiting.Token.ThrowIfCancellationRequested();
+            if (rows.Length == 0 && provider.Rows.Length > 0 && section != "volumes")
+                provider.Issue = "Windows returned no accessible entries. Showing the previous reading.";
+            else
+            {
+                provider.Rows = rows;
+                provider.ReadAt = DateTime.Now;
+            }
+        }
+        catch (OperationCanceledException) when (waiting.IsCancellationRequested || hostClosing)
+        {
+            provider.Issue = "Stopped waiting. Refresh to retrieve the result.";
+        }
+        catch (Exception error) when (error is PreviewException or TimeoutException)
+        {
+            provider.Issue = error.Message;
+        }
+        finally
+        {
+            provider.Pending = null;
+            provider.NextRead = Environment.TickCount64 + (long)provider.Interval.TotalMilliseconds;
+            if (!hostClosing && !_pulseClosed) provider.Changed?.Invoke();
+        }
     }
 
     private sealed record WindowsRecord(JsonElement Data, string Id, string State, RecordLine Line);
@@ -104,8 +163,9 @@ public sealed partial class MainWindow
         });
     }
 
-    private (FrameworkElement content, Action refresh, Func<Task> tick) BuildWindows(PageId page, string providerName)
+    private (FrameworkElement content, Action refresh) BuildWindows(PageId page, string providerName)
     {
+        var provider = _providers[providerName];
         var (columns, cells, placeholder) = WindowsColumns(providerName);
         var filter = new TextBox { PlaceholderText = placeholder };
         var status = Choices(providerName == "inventory" ? "Category" : "Status", "All");
@@ -119,18 +179,17 @@ public sealed partial class MainWindow
         var leaders = PulsePanel();
         var state = Hint("");
         var summary = new Border { Visibility = Visibility.Collapsed };
-        var follow = new CheckBox { Content = "Refresh while visible", IsEnabled = false };
-        ToolTipService.SetToolTip(follow, "While monitoring, update this category about every ten seconds. Stop when switching categories.");
+        var follow = new CheckBox { Content = "Auto-refresh", IsChecked = provider.Automatic };
+        ToolTipService.SetToolTip(follow, "Refresh every ten seconds while monitoring, even when the dashboard is hidden.");
         var stop = new Button { Content = "Stop waiting", Visibility = Visibility.Collapsed };
-        CancellationTokenSource? waiting = null;
-        stop.Click += (_, _) => waiting?.Cancel();
+        stop.Click += (_, _) => provider.Pending?.Cancel();
         WindowsRecord[] records = [], visible = [];
         var (name, glyph, description) = providerName switch
         {
             "users" => ("sessions", "\uE716", "Compare active sessions and see which processes use CPU and memory for each user."),
             "services" => ("services", "\uE713", "Find services by status or name and inspect their host processes. This view is read-only."),
             "startup" => ("startup apps", "\uE7E8", "Review startup registrations, publishers and recent Windows startup delays."),
-            "inventory" => ("inventory", "\uE977", "Read memory modules, graphics drivers, battery details, network adapters and physical disks."),
+            "inventory" => ("inventory", "\uE977", "Memory modules, graphics drivers, battery details, network adapters and physical disks."),
             _ => throw new ArgumentOutOfRangeException(nameof(providerName))
         };
         var settings = ActionButton("Startup apps settings", async () =>
@@ -139,9 +198,10 @@ public sealed partial class MainWindow
             if (!await Launcher.LaunchUriAsync(new Uri("ms-settings:startupapps")))
                 Notify("Open Windows Settings > Apps > Startup.", InfoBarSeverity.Warning);
         });
-        var start = new Button { Content = $"Read {name}", Style = StyleFor("AccentButtonStyle") };
-        var empty = EmptyState(glyph, $"Windows {name}", description, start);
-        var scan = new Button { Content = "Refresh", Style = StyleFor("AccentButtonStyle") };
+        var progress = new ProgressRing { Width = 24, Height = 24 };
+        var empty = EmptyState(glyph, $"Windows {name}", description, progress);
+        var scan = new Button { Content = "Refresh" };
+        BindAction(scan, () => ReadProvider(providerName));
         var search = SearchField(page, filter, $"Search {name}");
         var criteria = Between(search, InlineChoice(status, 160));
         criteria.ColumnDefinitions[0].MaxWidth = 520;
@@ -169,6 +229,8 @@ public sealed partial class MainWindow
                 Stat("Working sets", Size(ram), Ink.Memory))));
             leaders.Children.Add(ProcessLeaders(_current, "cpu", 5, compact: true, session: session));
         }
+        if (providerName == "users")
+            _refreshSessionLeaders = () => { if (table.IsInspecting) SessionLeaders(); };
         string IdentityOf(JsonElement row) => providerName switch
         {
             "services" => row.GetProperty("service").ToString(),
@@ -240,17 +302,21 @@ public sealed partial class MainWindow
             if (reveal && visible.Length > 0) list.ScrollIntoView(list.Items[Math.Max(index, 0)]);
             settings.Visibility = ShowIf(section == "startup");
             follow.Visibility = ShowIf(section is "users" or "services");
-            follow.IsEnabled = _providers.ContainsKey(section) && waiting == null;
-            bool loaded = _providers.ContainsKey(section);
+            bool loaded = provider.ReadAt != DateTime.MinValue;
+            bool waiting = provider.Pending != null;
+            progress.IsActive = !loaded && waiting;
+            progress.Visibility = ShowIf(progress.IsActive);
+            stop.Visibility = ShowIf(waiting && section is "inventory" or "startup");
+            scan.Content = provider.Issue == null ? "Refresh" : "Retry";
+            scan.Visibility = ShowIf(stop.Visibility != Visibility.Visible);
+            scan.IsEnabled = !waiting;
             empty.Visibility = ShowIf(!loaded);
-            criteria.Visibility = table.Visibility = scan.Visibility = ShowIf(loaded);
-            noMatches.Visibility = ShowIf(loaded && visible.Length == 0);
-            toolbar.Visibility = ShowIf(loaded || section == "startup" || waiting != null);
-            if (waiting != null) return;
-            state.Text = !_providers.TryGetValue(section, out var provider) ? "On demand   •   Local to this PC" :
+            criteria.Visibility = table.Visibility = ShowIf(loaded);
+            noMatches.Visibility = ShowIf(loaded && visible.Length == 0 && records.Length != 0);
+            state.Text = provider.Issue ?? (waiting ? $"Reading {name}…" :
+                !loaded ? (_pulseTimer.IsRunning ? "Waiting for a process sample…" : "Monitoring paused") :
                 records.Length == 0 ? "No accessible entries. A restricted provider may not return data." :
-                $"{visible.Length} of {records.Length} entries   •   Last read {provider.read:T}" +
-                (follow.IsChecked == true && _pulseTimer.IsEnabled ? "   •   Monitoring" : "");
+                $"{visible.Length} of {records.Length} entries   •   Updated {provider.ReadAt:T}");
         }
         void Inspect()
         {
@@ -342,7 +408,11 @@ public sealed partial class MainWindow
             finally { updating = false; }
             Show();
         }
-        follow.Click += (_, _) => Show();
+        follow.Click += async (_, _) =>
+        {
+            provider.Automatic = follow.IsChecked == true;
+            if (provider.Automatic && _pulseTimer.IsRunning) await GuardAsync(() => ReadProvider(providerName));
+        };
         status.SelectionChanged += (_, _) => Show(reveal: true);
         filter.TextChanged += (_, _) => Show(reveal: true);
         void Clear()
@@ -352,48 +422,18 @@ public sealed partial class MainWindow
         }
         BindSearch(list, filter, Clear);
         filter.KeyDown += (_, args) => { if (args.Key == VirtualKey.Escape) Clear(); };
-        Task ReadNow() => PulseAction(async () =>
+        provider.Changed = () =>
         {
-            string section = providerName;
-            using var cancellation = new CancellationTokenSource();
-            waiting = cancellation;
-            stop.Visibility = ShowIf(section is "inventory" or "startup");
-            state.Text = "Reading local Windows information…";
-            toolbar.Visibility = Visibility.Visible;
-            try { await ReadProvider(section, cancellation.Token); }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            if (_dashboardHidden) return;
+            if (activePage?.Id == page)
             {
-                state.Text = "Stopped waiting. The read-only provider may finish in the background; read again for its result.";
-                return;
+                if (provider.Pending != null) Show();
+                else Refresh();
             }
-            catch { state.Text = "The provider did not finish. Existing results have not been replaced."; throw; }
-            finally
-            {
-                stop.Visibility = Visibility.Collapsed;
-                waiting = null;
-            }
-            Refresh();
-        });
-        BindAction(start, ReadNow);
-        BindAction(scan, ReadNow);
-        Refresh();
-        async Task Tick()
-        {
-            if (table.IsInspecting) SessionLeaders();
-            var section = providerName;
-            if (follow.IsChecked != true || _pulseInteraction || section is not ("users" or "services") ||
-                !_providers.TryGetValue(section, out var provider) || DateTime.Now - provider.read < TimeSpan.FromSeconds(10)) return;
-            try { await ReadProvider(section, CancellationToken.None); }
-            catch
-            {
-                follow.IsChecked = false;
-                state.Text = "Automatic updates stopped. The previous reading is still shown.";
-                throw;
-            }
-            Refresh();
-        }
+            else if (providerName == "inventory" && (IsDevice || activePage?.Id == PageId.Cpu)) _redrawDashboard?.Invoke();
+        };
         return (WithTools(toolbar, new Grid { Children = { new ScrollViewer { Content = empty,
-            VerticalContentAlignment = VerticalAlignment.Center }, table, noMatches } }), Refresh, Tick);
+            VerticalContentAlignment = VerticalAlignment.Center }, table, noMatches } }), Refresh);
     }
 
     private (FrameworkElement content, Func<Task> refresh) BuildCalls()

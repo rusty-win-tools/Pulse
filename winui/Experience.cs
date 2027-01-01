@@ -13,18 +13,23 @@ public sealed record ResultEntry(string Title, string Subtitle, string Value, Br
 
 public sealed partial class MainWindow
 {
-    private readonly DispatcherTimer _pulseTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _pulseTimer =
+        Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().CreateTimer();
     private readonly DispatcherTimer _jobTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private string _monitorState = "Connecting";
     private bool _pulseClosed, _hideOldUsage;
     private JsonElement _current;
     private Action<string, uint?, uint?, ulong?>? _openProcesses;
+    private Action? _redrawDashboard;
+    private Action? _refreshSessionLeaders;
 
     partial void OnPreviewClosed()
     {
         _pulseClosed = true;
         _pulseTimer.Stop();
         _jobTimer.Stop();
+        foreach (var provider in _providers.Values) provider.Pending?.Cancel();
+        _tray?.Dispose();
         _floating?.Close();
     }
 
@@ -158,7 +163,7 @@ public sealed partial class MainWindow
         var details = BuildProcesses(ShowApp, details: true);
         _openProcesses = processes.find;
         var history = BuildRewind(ShowApp);
-        var providers = new Dictionary<FrameworkElement, Func<Task>>();
+        var providers = new Dictionary<FrameworkElement, Action>();
         var calls = BuildCalls();
         var usage = BuildUsage();
         ReceivePathsAsync = inputs => _pulseInteraction
@@ -175,16 +180,14 @@ public sealed partial class MainWindow
         BuildLivePanel(Hardware);
         bool sampling = false, toggling = false;
         string? lastArchiveError = null;
-        CanClosePreviewAsync = async () =>
+        CanClosePreviewAsync = async exit =>
         {
             if (toggling || _pulseInteraction)
             {
                 Notify("Finish the current action before closing.");
                 return false;
             }
-            if (await CloseDashboard()) return true;
-            Render();
-            return false;
+            return await CloseDashboard(exit);
         };
         void MonitoringState(string action)
         {
@@ -192,7 +195,7 @@ public sealed partial class MainWindow
             MonitoringGlyph.Glyph = action switch { "Pause" => "\uE769", "Retry" => "\uE72C", _ => "\uE768" };
             AutomationProperties.SetName(Monitoring, label);
             ToolTipService.SetToolTip(Monitoring, label);
-            LiveDot.Fill = _pulseTimer.IsEnabled ? Ink.Cpu : Ink.Disk;
+            LiveDot.Fill = _pulseTimer.IsRunning ? Ink.Cpu : Ink.Disk;
             _monitorState = action switch { "Retry" => "Offline", "Resume" => "Paused", _ => "Connecting" };
             LiveStatus.Text = _monitorState;
             _refreshFloating?.Invoke();
@@ -201,7 +204,7 @@ public sealed partial class MainWindow
         _releaseRequest.Click += async (_, _) => await GuardAsync(ReleaseJob);
         _jobTimer.Tick += async (_, _) =>
         {
-            if (_pulseTimer.IsEnabled || _pulseInteraction || _pulseClosed) return;
+            if (_pulseTimer.IsRunning || _pulseInteraction || _pulseClosed) return;
             await GuardAsync(async () => PowerIndicator((await CallAsync(new { op = "power_request" })).GetString()));
         };
 
@@ -210,10 +213,10 @@ public sealed partial class MainWindow
             if (_current.ValueKind != JsonValueKind.Object || _pulseClosed) return;
             var live = _current.GetProperty("sample");
             var time = DateTimeOffset.FromUnixTimeSeconds(live.GetProperty("at").GetInt64()).ToLocalTime();
-            _monitorState = _pulseTimer.IsEnabled ? "Live" : "Paused";
+            _monitorState = _pulseTimer.IsRunning ? "Live" : "Paused";
             LiveStatus.Text = $"{_monitorState}   {time:HH:mm:ss}";
             _refreshFloating?.Invoke();
-            if (_dashboardHidden != null) return;
+            if (_dashboardHidden) return;
             var error = _current.GetProperty("archive_error").GetString();
             if (error != null && error != lastArchiveError) Notify(error, InfoBarSeverity.Warning);
             lastArchiveError = error;
@@ -227,6 +230,11 @@ public sealed partial class MainWindow
             if (_activeView == activity.content) activity.update(_hideOldUsage ?
                 JsonSerializer.SerializeToElement(new { usage = Array.Empty<object>() }) : _current);
         }
+        _redrawDashboard = () =>
+        {
+            Render();
+            if (_activeView is { } view && providers.TryGetValue(view, out var refresh)) refresh();
+        };
 
         async Task Sample()
         {
@@ -244,7 +252,7 @@ public sealed partial class MainWindow
                     overview.status.Text = "Monitoring stopped. Retry to collect a fresh reading.";
                     throw;
                 }
-                if (_pulseClosed || !_pulseTimer.IsEnabled) return;
+                if (_pulseClosed || !_pulseTimer.IsRunning) return;
                 if (!reading.GetProperty("ready").GetBoolean())
                 {
                     overview.status.Text = "Taking two readings to calculate activity…";
@@ -254,24 +262,30 @@ public sealed partial class MainWindow
                 _hideOldUsage = false;
                 PowerIndicator(reading.GetProperty("awake").GetString());
                 Render();
-                if (_dashboardHidden != null) return;
+                if (_dashboardHidden) return;
                 if (watch != null && ReferenceEquals(watch, _watch)) _paintInspector?.Invoke(reading.GetProperty("watch"));
                 if (_activeView == calls.content) await calls.refresh();
-                if (_activeView == devices.content) await devices.tick();
-                if (_activeView is { } view && providers.TryGetValue(view, out var tick)) await tick();
+                if (activePage?.Id == PageId.Users) _refreshSessionLeaders?.Invoke();
                 if (_activeView == usage.content) await usage.tick();
                 if (_activeView == history.content) await history.tick(reading.GetProperty("sample").GetProperty("at").GetInt64());
             }
             finally { sampling = false; }
         }
 
+        async Task Monitor()
+        {
+            await Sample();
+            // A slow inventory scan must not hold the live sampler's reentrancy guard.
+            if (_pulseTimer.IsRunning && !_pulseClosed) await RefreshProviders();
+        }
+
         async Task Toggle()
         {
-            if (_pulseTimer.IsEnabled)
+            if (_pulseTimer.IsRunning)
             {
                 _pulseTimer.Stop();
                 MonitoringState("Resume");
-                Render();
+                _redrawDashboard();
                 await CallAsync(new { op = "pause" });
             }
             else
@@ -289,12 +303,13 @@ public sealed partial class MainWindow
             try { await GuardAsync(Toggle); }
             finally { toggling = false; Monitoring.IsEnabled = true; }
         };
-        _pulseTimer.Tick += async (_, _) => await GuardAsync(Sample);
+        _pulseTimer.Interval = TimeSpan.FromSeconds(2);
+        _pulseTimer.Tick += async (_, _) => await GuardAsync(Monitor);
         Task ShowCurrent() { Render(); return Task.CompletedTask; }
         void WindowsPage(PageId id, string title, string glyph, string provider, int shortcut = 0)
         {
             var view = BuildWindows(id, provider);
-            providers.Add(view.content, view.tick);
+            providers.Add(view.content, view.refresh);
             AddPage(id, title, glyph, view.content, () => { view.refresh(); return Task.CompletedTask; }, shortcut);
         }
         void Device(int index, string title, string glyph, Brush? color = null)
@@ -312,7 +327,7 @@ public sealed partial class MainWindow
             if (started) { Render(); return; }
             started = true;
             _pulseTimer.Start();
-            await Sample();
+            await Monitor();
         }, 1);
         AddPage(PageId.Processes, "Processes", "\uE9D9", processes.content, ShowCurrent, 2);
         AddPage(PageId.Details, "Details", "\uE9D5", details.content, ShowCurrent, 9);
