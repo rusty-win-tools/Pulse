@@ -233,7 +233,7 @@ For a cross-build, install the matching MSVC libraries and Rust target, then
 pass `-Architecture arm64` or `-Architecture x64`. Cross-builds compile tests
 without running them. [GitHub Actions](https://github.com/rusty-win-tools/Pulse/actions/workflows/windows.yml)
 checks pull requests and `main` on both native architectures. A successful
-build of the current independently approved PR merge on `main` publishes both ZIPs, both installers
+build of the PR merge at the tip of `main` publishes both ZIPs, both installers
 and `SHA256SUMS.txt`. [Microsoft Store packaging and submission](https://github.com/rusty-win-tools/Pulse/blob/main/store/README.md)
 are paused.
 
