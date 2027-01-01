@@ -190,12 +190,13 @@ public sealed partial class MainWindow
         bool icons = shortWindow || compact;
         RailFooter.Orientation = shortWindow && !compact ? Orientation.Horizontal : Orientation.Vertical;
         RailFooter.HorizontalAlignment = icons ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
-        RailFooter.Spacing = shortWindow && !compact ? 10 : 3;
+        RailFooter.Spacing = shortWindow && !compact ? 4 : 3;
         themeSelector.Visibility = ShowIf(!icons);
         compactTheme?.Visibility = ShowIf(icons);
         foreach (var item in RailFooter.Children.OfType<Button>())
         {
             if (item.Content is not Grid line) continue;
+            item.Padding = new Thickness(icons ? 8 : 10, 0, icons ? 8 : 10, 0);
             line.Children[1].Visibility = ShowIf(!icons);
             line.ColumnSpacing = icons ? 0 : 9;
         }
@@ -248,6 +249,10 @@ public sealed partial class MainWindow
         ToolTipService.SetToolTip(work, "Worksets and guide (Ctrl+Alt+J)");
         RailFooter.Children.Add(monitor);
         RailFooter.Children.Add(work);
+        var updates = RailLink("App updates", "\uE895");
+        var appUpdates = new Rusty.Updates.AppUpdates(this, updates, UpdateBanner);
+        updates.Click += (_, _) => appUpdates.Show();
+        RailFooter.Children.Add(updates);
         var choices = new MenuFlyout();
         foreach (var theme in new[] { "Dark", "Light", "System" })
         {

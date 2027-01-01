@@ -214,6 +214,13 @@ History stays in memory by default. **History → Save locally** keeps up to
 Worksets. Local files aren't encrypted. To remove all WinUI data, choose
 **Exit Pulse** and remove the WinUI profile folder. Pulse has no telemetry or cloud backend.
 
+## App updates
+
+**App updates > Check for updates** compares this copy with the latest stable release on GitHub.
+Turn on **Check automatically** for daily checks while the app is open and an in-app notice for each new version.
+Checks are optional and off by default. They request only this app's public release address, never upload
+your files or install anything. Check preferences and results are saved locally.
+
 ## Build from source
 
 Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0),
